@@ -1,0 +1,36 @@
+package router
+
+import (
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/Lapidusa/Spendly/services/gateway/internal/handler"
+	"github.com/Lapidusa/Spendly/services/gateway/internal/middleware"
+	"github.com/Lapidusa/Spendly/services/gateway/internal/response"
+)
+
+func New(log *slog.Logger) *chi.Mux {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.Access(log), middleware.Recover(log))
+	r.Get("/ping", handler.Ping(log))
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		response.Error(log, w, http.StatusNotFound, "NOT_FOUND", "Маршрут не найден")
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		// chi's custom 405 handler owns the Allow header.
+		var allowed []string
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"} {
+			if r.Match(chi.NewRouteContext(), method, req.URL.Path) {
+				allowed = append(allowed, method)
+			}
+		}
+		if len(allowed) > 0 {
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+		}
+		response.Error(log, w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Метод не поддерживается")
+	})
+	return r
+}
