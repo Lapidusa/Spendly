@@ -1,0 +1,13 @@
+**
+!go.mod
+!go.sum
+!internal/
+!internal/**/
+!internal/**/*.go
+!pkg/
+!pkg/**/
+!pkg/**/*.go
+!services/
+!services/**/
+!services/**/*.go
+**/*_test.go

@@ -1,0 +1,57 @@
+# PowerShell 5.1+; read-only checks against the running Compose project.
+param([int]$GatewayPort = 8080)
+$ErrorActionPreference = 'Stop'
+Push-Location (Split-Path -Parent $PSScriptRoot)
+try {
+    foreach ($name in 'postgres','redis','auth','ledger','gateway') {
+        $id = docker compose ps -q $name
+        if (!$id) { throw "$name is missing" }
+        $health = docker inspect --format '{{.State.Health.Status}}' $id
+        if ($health -ne 'healthy') { throw "$name is $health" }
+        $binding = docker port $id
+        if ($LASTEXITCODE -ne 0) { throw "docker port failed for $name" }
+        if ($name -eq 'gateway') {
+            if ($binding -ne ("${GatewayPort}/tcp -> 127.0.0.1:${GatewayPort}")) { throw 'Unexpected Gateway binding' }
+        } elseif ($binding) { throw "$name has a published port" }
+        "$name healthy"
+    }
+    $uri = "http://127.0.0.1:$GatewayPort/ping"
+    $resp = Invoke-WebRequest -UseBasicParsing -Uri $uri -TimeoutSec 10
+    $body = $resp.Content | ConvertFrom-Json
+    if ($resp.StatusCode -ne 200 -or ($resp.Headers['Content-Type'] -ne 'application/json') -or
+        $body.status -ne 'ok' -or @($body.PSObject.Properties).Count -ne 1) { throw 'Unexpected /ping response' }
+    foreach ($name in 'auth','ledger') {
+        $serving = docker compose exec -T $name "/$name" healthcheck
+        if ($LASTEXITCODE -ne 0 -or $serving -ne 'SERVING') { throw "$name health RPC failed" }
+        "$name gRPC SERVING"
+    }
+    $sql = @'
+\getenv auth_db AUTH_DB_NAME
+\getenv ledger_db LEDGER_DB_NAME
+\getenv auth_role AUTH_DB_USER
+\getenv ledger_role LEDGER_DB_USER
+SELECT count(*) = 2 AND bool_and(rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))
+FROM pg_roles WHERE rolname IN (:'auth_role', :'ledger_role');
+SELECT has_database_privilege(:'auth_role', :'auth_db', 'CONNECT')
+   AND has_database_privilege(:'ledger_role', :'ledger_db', 'CONNECT')
+   AND NOT has_database_privilege(:'auth_role', :'ledger_db', 'CONNECT')
+   AND NOT has_database_privilege(:'ledger_role', :'auth_db', 'CONNECT')
+   AND NOT has_database_privilege(:'auth_role', :'auth_db', 'CREATE')
+   AND NOT has_database_privilege(:'ledger_role', :'ledger_db', 'CREATE');
+'@
+    $result = @($sql | docker compose exec -T postgres sh -ec 'exec psql -X -Atq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres')
+    if ($LASTEXITCODE -ne 0 -or ($result -join ',') -ne 't,t') { throw 'Database role check failed' }
+    foreach ($service in 'AUTH','LEDGER') {
+        $check = @'
+SELECT has_schema_privilege(current_user, 'public', 'USAGE') AND NOT has_schema_privilege(current_user, 'public', 'CREATE');
+'@
+        $run = 'export PGPASSWORD="$SERVICE_DB_PASSWORD"; exec psql -XwAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$SERVICE_DB_USER" -d "$SERVICE_DB_NAME"'
+        $access = $check | docker compose exec -T postgres sh -ec ($run.Replace('SERVICE_DB', "${service}_DB"))
+        if ($LASTEXITCODE -ne 0 -or $access -ne 't') { throw "$service schema check failed" }
+    }
+    $denied = docker compose exec -T redis redis-cli --raw ping
+    if ($LASTEXITCODE -ne 0 -or ($denied -join ' ') -notmatch 'NOAUTH') { throw 'Expected Redis to require authentication' }
+    $pong = docker compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw ping'
+    if ($LASTEXITCODE -ne 0 -or $pong -ne 'PONG') { throw 'Redis authentication failed' }
+    'HTTP 200, database privileges and Redis authentication verified.'
+} finally { Pop-Location }

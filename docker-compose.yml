@@ -1,0 +1,122 @@
+name: spendly
+
+x-runtime: &runtime
+  APP_ENV: ${APP_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-10s}
+
+x-app: &app
+  restart: unless-stopped
+  stop_grace_period: ${STOP_GRACE_PERIOD:-20s}
+
+x-health: &health
+  interval: 10s
+  timeout: 4s
+  retries: 5
+  start_period: 10s
+
+services:
+  postgres:
+    <<: *app
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-spendly_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      AUTH_DB_NAME: ${AUTH_DB_NAME:-spendly_auth}
+      AUTH_DB_USER: ${AUTH_DB_USER:-spendly_auth_app}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD}
+      LEDGER_DB_NAME: ${LEDGER_DB_NAME:-spendly_ledger}
+      LEDGER_DB_USER: ${LEDGER_DB_USER:-spendly_ledger_app}
+      LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD:?set LEDGER_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deployments/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [auth-db, ledger-db]
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$AUTH_DB_PASSWORD" psql -Xw -h 127.0.0.1 -U "$$AUTH_DB_USER" -d "$$AUTH_DB_NAME" -Atqc 'SELECT 1' >/dev/null &&
+          PGPASSWORD="$$LEDGER_DB_PASSWORD" psql -Xw -h 127.0.0.1 -U "$$LEDGER_DB_USER" -d "$$LEDGER_DB_NAME" -Atqc 'SELECT 1' >/dev/null
+
+  redis:
+    <<: *app
+    image: redis:7-alpine
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    command: ["sh", "/opt/spendly/start.sh"]
+    volumes:
+      - redisdata:/data
+      - ./deployments/redis/start.sh:/opt/spendly/start.sh:ro
+    tmpfs: [/tmp]
+    networks: [cache]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "test \"$$(REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --raw ping)\" = PONG"]
+
+  auth:
+    <<: *app
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    environment:
+      <<: *runtime
+      AUTH_GRPC_PORT: ${AUTH_GRPC_PORT:-50051}
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [rpc, auth-db]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/auth", "healthcheck"]
+
+  ledger:
+    <<: *app
+    build:
+      context: .
+      dockerfile: services/ledger/Dockerfile
+    environment:
+      <<: *runtime
+      LEDGER_GRPC_PORT: ${LEDGER_GRPC_PORT:-50052}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [rpc, ledger-db, cache]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/ledger", "healthcheck"]
+
+  gateway:
+    <<: *app
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      <<: *runtime
+      GATEWAY_HTTP_PORT: ${GATEWAY_HTTP_PORT:-8080}
+      GATEWAY_READ_TIMEOUT: ${GATEWAY_READ_TIMEOUT:-10s}
+      GATEWAY_READ_HEADER_TIMEOUT: ${GATEWAY_READ_HEADER_TIMEOUT:-5s}
+      GATEWAY_WRITE_TIMEOUT: ${GATEWAY_WRITE_TIMEOUT:-15s}
+      GATEWAY_IDLE_TIMEOUT: ${GATEWAY_IDLE_TIMEOUT:-1m}
+    ports: ["127.0.0.1:${GATEWAY_HTTP_PORT:-8080}:${GATEWAY_HTTP_PORT:-8080}"]
+    networks: [rpc]
+    depends_on:
+      auth: {condition: service_healthy}
+      ledger: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/gateway", "healthcheck"]
+
+volumes:
+  pgdata:
+  redisdata:
+
+networks:
+  rpc: {}
+  auth-db: {internal: true}
+  ledger-db: {internal: true}
+  cache: {internal: true}
