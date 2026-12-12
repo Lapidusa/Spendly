@@ -1,0 +1,112 @@
+// Command check exercises a disposable Compose project. Run from the repository root.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+func main() {
+	race := flag.Bool("race", false, "enable Go race detector")
+	flag.Parse()
+	if err := run(*race); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+func run(race bool) (err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	project := "spendly-test-" + strings.ToLower(rand.Text())
+	base := []string{"compose", "--env-file", ".env.example", "-p", project, "-f", "tests/integration/compose.yml"}
+	env := append(os.Environ(), "SPENDLY_TEST_ADMIN="+rand.Text(), "SPENDLY_TEST_AUTH="+rand.Text(), "SPENDLY_TEST_LEDGER="+rand.Text())
+	command := func(ctx context.Context, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "docker", append(append([]string{}, base...), args...)...)
+		cmd.Env = env
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		return cmd
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+		defer stop()
+		err = errors.Join(err, command(cleanup, "down", "--volumes", "--remove-orphans").Run())
+	}()
+	if err := command(ctx, "build", "--quiet", "runner").Run(); err != nil {
+		return err
+	}
+	ready := func() error { return command(ctx, "up", "-d", "--wait", "--wait-timeout", "90", "postgres").Run() }
+	if err := ready(); err != nil {
+		return err
+	}
+	test := func(count, pattern string, packages ...string) error {
+		args := []string{"run", "--rm", "--no-deps", "runner", "go", "test", "-mod=readonly", "-v", "-cover", "-timeout=3m", "-tags=integration", "-count=" + count, "-run", pattern}
+		if race {
+			args = append(args, "-race")
+		}
+		return command(ctx, append(args, packages...)...).Run()
+	}
+	if err := test("1", "^TestMigrationCycle$", "./tests/integration"); err != nil {
+		return err
+	}
+	repos := []string{"./services/auth/internal/repository/postgres", "./services/ledger/internal/repository/postgres"}
+	if err := test("1", "Test", append(repos, "./internal/grpcapp")...); err != nil {
+		return err
+	}
+	if err := test("3", "^TestConcurrent", repos[1]); err != nil {
+		return err
+	}
+	// Capture every field of a known fixture, including DB-generated UUIDs and timestamps.
+	if err := test("1", "^TestSeedPersistence$", "./tests/integration"); err != nil {
+		return err
+	}
+	snapshot := func() (string, error) {
+		var out bytes.Buffer
+		for _, db := range []string{"auth", "ledger"} {
+			tables := []string{"users"}
+			if db == "ledger" {
+				tables = []string{"categories", "budgets", "transactions", "report_versions"}
+			}
+			for _, table := range tables {
+				query := "SELECT to_jsonb(t) FROM public." + table + " AS t ORDER BY to_jsonb(t)::text"
+				cmd := command(ctx, "exec", "-T", "postgres", "psql", "-XwAt", "-v", "ON_ERROR_STOP=1", "-U", "integration_admin", "-d", "spendly_"+db+"_test", "-c", query)
+				cmd.Stdout = &out
+				if err := cmd.Run(); err != nil {
+					return "", err
+				}
+			}
+		}
+		return out.String(), nil
+	}
+	before, err := snapshot()
+	if err != nil {
+		return err
+	}
+	if err = command(ctx, "restart", "postgres").Run(); err != nil {
+		return err
+	}
+	if err = ready(); err != nil {
+		return err
+	}
+	if err = test("1", "^TestAfterRestart$", "./tests/integration"); err != nil {
+		return err
+	}
+	after, err := snapshot()
+	if err != nil {
+		return err
+	}
+	if before == "" || before != after {
+		return errors.New("persistence snapshot mismatch")
+	}
+	fmt.Printf("Persistence OK: %d complete rows identical after restart and repeated migrations; SHA-256 %x\n", strings.Count(after, "\n"), sha256.Sum256([]byte(after)))
+	return nil
+}

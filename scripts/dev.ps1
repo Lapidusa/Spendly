@@ -1,10 +1,23 @@
-param([ValidateSet('help','build','up','down','restart','ps','logs','test','test-race','cover','lint','fmt','vet','tidy')]
+param([ValidateSet('help','build','up','down','restart','ps','logs','test','test-race','cover','lint','fmt','vet','tidy','migrate-up','migrate-status','migrate-auth-up','migrate-ledger-up','migrate-auth-down','migrate-ledger-down','test-integration','test-integration-race')]
     [string]$Task = 'help')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     switch ($Task) {
-        help { 'build up down restart ps logs test test-race cover lint fmt vet tidy'; return }
+        help { 'build up down restart ps logs test test-race cover lint fmt vet tidy migrate-up migrate-status migrate-auth-up migrate-ledger-up migrate-auth-down migrate-ledger-down test-integration test-integration-race'; return }
+        test-integration { go run ./tests/integration/cmd/check }
+        test-integration-race { go run ./tests/integration/cmd/check -race }
+        { $_ -in 'migrate-up','migrate-status' } {
+            $operation = $Task.Substring(8)
+            foreach ($service in 'auth','ledger') {
+                docker compose run --rm "$service-migrate" migrate $operation
+                if ($LASTEXITCODE -ne 0) { break }
+            }
+        }
+        { $_ -match '^migrate-(auth|ledger)-(up|down)$' } {
+            $parts = $Task.Split('-')
+            docker compose run --rm "$($parts[1])-migrate" migrate $parts[2]
+        }
         build { docker compose build }
         up { docker compose up --build -d --wait }
         down { docker compose down }

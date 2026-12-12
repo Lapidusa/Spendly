@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+
 	"github.com/Lapidusa/Spendly/internal/grpcapp"
 	"github.com/Lapidusa/Spendly/internal/process"
+	"github.com/Lapidusa/Spendly/services/ledger/migrations"
 )
 
 func main() {
 	process.Main(func(ctx context.Context, args []string) error {
-		return grpcapp.Run(ctx, "ledger", 50052, args)
+		return grpcapp.Run(ctx, "ledger", 50052, args, grpcapp.Schema{Files: migrations.Files(), ReadinessSQL: `SELECT c.normalized_name,b.limit_minor,t.payload_hash,v.version
+ FROM public.categories c, public.budgets b, public.transactions t, public.report_versions v LIMIT 0`})
 	})
 }

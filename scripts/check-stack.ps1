@@ -49,6 +49,34 @@ SELECT has_schema_privilege(current_user, 'public', 'USAGE') AND NOT has_schema_
         $access = $check | docker compose exec -T postgres sh -ec ($run.Replace('SERVICE_DB', "${service}_DB"))
         if ($LASTEXITCODE -ne 0 -or $access -ne 't') { throw "$service schema check failed" }
     }
+    foreach ($name in 'auth','ledger') {
+        $job = docker compose ps -a -q "$name-migrate"
+        if (!$job) { throw "Missing $name migration job" }
+        $state = docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' $job
+        if ($state -ne 'exited 0') { throw "$name migration job: $state" }
+
+        $tables = if ($name -eq 'auth') { @('users') } else { @('categories','budgets','transactions','report_versions') }
+        $quoted = ($tables | ForEach-Object { "'$_'" }) -join ','
+        $versions = @(Get-ChildItem "services/$name/migrations/*.sql" | ForEach-Object { [long](($_.BaseName -split '_')[0]) } | Sort-Object)
+        $check = @"
+\getenv role SERVICE_DB_USER
+SELECT count(*) = $($tables.Count) FROM pg_tables WHERE schemaname='public' AND tablename IN ($quoted);
+SELECT array_agg(version_id ORDER BY version_id) = ARRAY[$($versions -join ',')]::bigint[]
+  FROM spendly_meta.goose_db_version WHERE is_applied AND version_id > 0;
+SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND usename=:'role' AND application_name='spendly-$name');
+"@
+        $run = 'exec psql -XwAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$SERVICE_DB_NAME"'
+        $prefix = $name.ToUpperInvariant() + '_DB'
+        $checked = @($check.Replace('SERVICE_DB',$prefix) | docker compose exec -T postgres sh -ec ($run.Replace('SERVICE_DB',$prefix)))
+        if ($LASTEXITCODE -ne 0 -or $checked.Count -ne 3 -or $checked[0] -ne 't' -or $checked[1] -ne 't') { throw "$name table or migration check failed" }
+        if ($checked[2] -ne 't') {
+            # Zero minimum allows the pool to release all idle sessions after startup.
+            $serviceId = docker compose ps -q $name
+            $zeroMin = docker inspect --format '{{range .Config.Env}}{{if eq . "DB_MIN_CONNS=0"}}yes{{end}}{{end}}' $serviceId
+            if ($zeroMin -ne 'yes') { throw "$name has no database session" }
+        }
+        "$name schema and migration job OK"
+    }
     $denied = docker compose exec -T redis redis-cli --raw ping
     if ($LASTEXITCODE -ne 0 -or ($denied -join ' ') -notmatch 'NOAUTH') { throw 'Expected Redis to require authentication' }
     $pong = docker compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw ping'

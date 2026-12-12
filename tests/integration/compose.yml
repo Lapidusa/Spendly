@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: integration_admin
+      POSTGRES_PASSWORD: ${SPENDLY_TEST_ADMIN:?use the integration runner}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      AUTH_DB_NAME: spendly_auth_test
+      AUTH_DB_USER: test_auth
+      AUTH_DB_PASSWORD: ${SPENDLY_TEST_AUTH:?use the integration runner}
+      LEDGER_DB_NAME: spendly_ledger_test
+      LEDGER_DB_USER: test_ledger
+      LEDGER_DB_PASSWORD: ${SPENDLY_TEST_LEDGER:?use the integration runner}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../../deployments/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$LEDGER_DB_PASSWORD\" psql -XwAtq -h 127.0.0.1 -U test_ledger -d spendly_ledger_test -c 'SELECT 1'"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  runner:
+    build:
+      context: ../..
+      dockerfile: tests/integration/Dockerfile
+    image: spendly-integration-go:1.27.5
+    environment:
+      APP_ENV: test
+      POSTGRES_HOST: postgres
+      SPENDLY_TEST_ADMIN: ${SPENDLY_TEST_ADMIN:?use the integration runner}
+      SPENDLY_TEST_AUTH: ${SPENDLY_TEST_AUTH:?use the integration runner}
+      SPENDLY_TEST_LEDGER: ${SPENDLY_TEST_LEDGER:?use the integration runner}
+      CGO_ENABLED: "1"
+    working_dir: /src
+    volumes:
+      - ../../go.mod:/src/go.mod:ro
+      - ../../go.sum:/src/go.sum:ro
+      - ../../internal:/src/internal:ro
+      - ../../services:/src/services:ro
+      - ../../pkg:/src/pkg:ro
+      - ../../tests:/src/tests:ro
+      - gocache:/root/.cache/go-build
+volumes:
+  pgdata:
+  gocache:

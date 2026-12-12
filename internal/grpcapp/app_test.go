@@ -14,7 +14,7 @@ func TestInvalidServicePort(t *testing.T) {
 	}{{"auth", "AUTH_GRPC_PORT", 50051}, {"ledger", "LEDGER_GRPC_PORT", 50052}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(tc.key, "-1")
-			if err := Run(t.Context(), tc.name, tc.port, nil); err == nil || !strings.Contains(err.Error(), tc.key) {
+			if err := Run(t.Context(), tc.name, tc.port, nil, Schema{}); err == nil || !strings.Contains(err.Error(), tc.key) {
 				t.Fatalf("error: %v", err)
 			}
 		})
