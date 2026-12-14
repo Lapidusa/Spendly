@@ -20,7 +20,8 @@ var (
 	ErrInvalidAmount         = errors.New("amount must be positive")
 	ErrInvalidDate           = errors.New("invalid calendar date")
 	ErrInvalidCategory       = errors.New("invalid category name")
-	ErrInvalidPage           = errors.New("invalid transaction page")
+	ErrInvalidPage           = errors.New("invalid page")
+	ErrPageChanged           = errors.New("data changed during pagination")
 	ErrAmountOverflow        = errors.New("total exceeds int64")
 )
 

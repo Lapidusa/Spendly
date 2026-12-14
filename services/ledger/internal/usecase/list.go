@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -126,14 +128,71 @@ func (l *Ledger) ListTransactions(ctx context.Context, user uuid.UUID, in ListIn
 	return page, next, nil
 }
 
-func (l *Ledger) ListBudgets(ctx context.Context, user uuid.UUID, month time.Time) ([]Budget, error) {
+// Even with 100 four-byte characters per name, 1000 budgets fit in one
+// 1 MiB RPC. The public HTTP response still contains the entire month.
+const budgetPageSize = 1000
+
+func budgetRows(ctx context.Context, tx Tx, user uuid.UUID, month time.Time, token *string) ([]domain.Budget, *string, error) {
+	if token == nil {
+		rows, err := tx.Budgets.ListByPeriod(ctx, user, month, month)
+		return rows, nil, err
+	}
+	var after uuid.UUID
+	var version int64
+	var err error
+	scope := user.String() + "/" + month.Format("2006-01") + "/"
+	if *token == "" {
+		// Bracket the entire multi-call read with the owner's version. Every
+		// budget write and its increment commit together.
+		version, err = tx.Versions.Get(ctx, user)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		rest, ok := strings.CutPrefix(*token, scope)
+		v, id, found := strings.Cut(rest, "/")
+		if !ok || !found {
+			return nil, nil, domain.ErrInvalidPage
+		}
+		version, err = strconv.ParseInt(v, 10, 64)
+		if err != nil || version < 0 {
+			return nil, nil, domain.ErrInvalidPage
+		}
+		after, err = uuid.Parse(id)
+		if err != nil || after == uuid.Nil || id != after.String() {
+			return nil, nil, domain.ErrInvalidPage
+		}
+	}
+	rows, err := tx.Budgets.MonthPage(ctx, user, month, after, budgetPageSize+1)
+	if err != nil {
+		return nil, nil, err
+	}
+	if *token != "" {
+		current, err := tx.Versions.Get(ctx, user)
+		if err != nil {
+			return nil, nil, err
+		}
+		if current != version {
+			return nil, nil, domain.ErrPageChanged
+		}
+	}
+	if len(rows) <= budgetPageSize {
+		return rows, nil, nil
+	}
+	rows = rows[:budgetPageSize]
+	next := scope + strconv.FormatInt(version, 10) + "/" + rows[len(rows)-1].CategoryID.String()
+	return rows, &next, nil
+}
+
+func (l *Ledger) ListBudgets(ctx context.Context, user uuid.UUID, month time.Time, token *string) ([]Budget, *string, error) {
 	month, err := domain.Month(month)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var result []Budget
+	var next *string
 	err = l.work.Within(ctx, func(tx Tx) error {
-		rows, err := tx.Budgets.ListByPeriod(ctx, user, month, month)
+		rows, continuation, err := budgetRows(ctx, tx, user, month, token)
 		if err != nil {
 			return err
 		}
@@ -149,10 +208,11 @@ func (l *Ledger) ListBudgets(ctx context.Context, user uuid.UUID, month time.Tim
 		for i, b := range rows {
 			result[i] = Budget{b, names[b.CategoryID]}
 		}
+		next = continuation
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result, nil
+	return result, next, nil
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,7 +23,7 @@ import (
 )
 
 type Schema struct {
-	Register     func(grpc.ServiceRegistrar, *pgxpool.Pool)
+	Register     func(grpc.ServiceRegistrar, *pgxpool.Pool, func() bool)
 	MapError     func(error) error
 	Files        fs.FS
 	ReadinessSQL string
@@ -66,8 +67,17 @@ func Run(ctx context.Context, service string, defaultPort int, args []string, sc
 		return err
 	}
 	defer pool.Close()
+	// A successful ping alone cannot prove that the application tables are usable.
+	// Share the monitor's latest result with the application handlers. A
+	// known outage must not tie up every request until its deadline.
+	var ready atomic.Bool
+	probe := func(ctx context.Context) error {
+		_, err := pool.Exec(ctx, schema.ReadinessSQL)
+		ready.Store(err == nil)
+		return err
+	}
 	check, cancel := context.WithTimeout(ctx, dbConfig.ConnConfig.ConnectTimeout)
-	_, err = pool.Exec(check, schema.ReadinessSQL)
+	err = probe(check)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("schema readiness: %w", err)
@@ -86,10 +96,10 @@ func Run(ctx context.Context, service string, defaultPort int, args []string, sc
 	}
 	options := grpcutil.Options{
 		Policy: grpcutil.Policy{UnaryTimeout: unary, StreamTimeout: stream, MapError: schema.MapError},
-		Probe:  pool.Ping, Interval: interval, ProbeTimeout: probeTimeout,
+		Probe:  probe, Interval: interval, ProbeTimeout: probeTimeout,
 	}
 	if schema.Register != nil {
-		options.Register = func(reg grpc.ServiceRegistrar) { schema.Register(reg, pool) }
+		options.Register = func(reg grpc.ServiceRegistrar) { schema.Register(reg, pool, ready.Load) }
 	}
 	return grpcutil.Serve(ctx, listener, cfg.ShutdownTimeout, log, options)
 }

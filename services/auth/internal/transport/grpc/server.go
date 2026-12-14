@@ -17,14 +17,18 @@ import (
 
 type Server struct {
 	pb.UnimplementedAuthServiceServer
-	auth *usecase.Auth
+	auth  *usecase.Auth
+	ready func() bool
 }
 
-func Bind(reg grpc.ServiceRegistrar, auth *usecase.Auth) {
-	pb.RegisterAuthServiceServer(reg, &Server{auth: auth})
+func Bind(reg grpc.ServiceRegistrar, auth *usecase.Auth, ready func() bool) {
+	pb.RegisterAuthServiceServer(reg, &Server{auth: auth, ready: ready})
 }
 
 func (s *Server) Register(ctx context.Context, in *pb.RegisterRequest) (*pb.RegisterResponse, error) {
+	if !s.ready() {
+		return nil, rpcfault.Named("SERVICE_UNAVAILABLE").Err()
+	}
 	user, err := s.auth.Register(ctx, in.GetEmail(), in.GetPassword())
 	if err != nil {
 		return nil, err
@@ -33,6 +37,9 @@ func (s *Server) Register(ctx context.Context, in *pb.RegisterRequest) (*pb.Regi
 }
 
 func (s *Server) Login(ctx context.Context, in *pb.LoginRequest) (*pb.LoginResponse, error) {
+	if !s.ready() {
+		return nil, rpcfault.Named("SERVICE_UNAVAILABLE").Err()
+	}
 	value, ttl, err := s.auth.Login(ctx, in.GetEmail(), in.GetPassword())
 	if err != nil {
 		return nil, err
@@ -52,6 +59,8 @@ func MapError(err error) error {
 		return rpcfault.Named("EMAIL_ALREADY_EXISTS").Err()
 	case errors.Is(err, domain.ErrInvalidUser):
 		return rpcfault.Named("VALIDATION_ERROR").Err()
+	case errors.Is(err, database.ErrUnavailable):
+		return rpcfault.Named("SERVICE_UNAVAILABLE").Err()
 	case errors.Is(err, database.ErrRetryable):
 		return rpcfault.Named("CONFLICT").Err()
 	}

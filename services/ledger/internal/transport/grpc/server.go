@@ -16,10 +16,11 @@ import (
 type Server struct {
 	pb.UnimplementedLedgerServiceServer
 	ledger *usecase.Ledger
+	ready  func() bool
 }
 
-func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger) {
-	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger})
+func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger, ready func() bool) {
+	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger, ready: ready})
 }
 func MapError(err error) error {
 	var exceeded *domain.BudgetExceeded
@@ -54,7 +55,9 @@ func MapError(err error) error {
 		return rpcfault.Named("VALIDATION_ERROR").Err()
 	case errors.Is(err, domain.ErrAmountOverflow):
 		return rpcfault.Named("OUT_OF_RANGE").Err()
-	case errors.Is(err, database.ErrRetryable):
+	case errors.Is(err, database.ErrUnavailable):
+		return rpcfault.Named("SERVICE_UNAVAILABLE").Err()
+	case errors.Is(err, database.ErrRetryable), errors.Is(err, domain.ErrPageChanged):
 		return rpcfault.Named("CONFLICT").Err()
 	}
 	return err

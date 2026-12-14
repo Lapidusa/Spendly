@@ -23,6 +23,7 @@ type BudgetRepository interface {
 	GetByCategoryAndMonth(context.Context, uuid.UUID, uuid.UUID, time.Time) (domain.Budget, error)
 	ListByUser(context.Context, uuid.UUID) ([]domain.Budget, error)
 	ListByPeriod(context.Context, uuid.UUID, time.Time, time.Time) ([]domain.Budget, error)
+	MonthPage(context.Context, uuid.UUID, time.Time, uuid.UUID, int) ([]domain.Budget, error)
 }
 type TransactionRepository interface {
 	Create(context.Context, domain.Transaction) (domain.Transaction, error)

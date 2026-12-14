@@ -24,8 +24,16 @@ message UpsertBudgetResponse {
   Budget budget = 1;
   bool created = 2;
 }
-message ListBudgetsRequest { string month = 1; }
-message ListBudgetsResponse { repeated Budget items = 1; }
+message ListBudgetsRequest {
+  string month = 1;
+  // Omitted keeps the original unpaged contract. Send "" for the first page.
+  optional string page_token = 2;
+}
+message ListBudgetsResponse {
+  repeated Budget items = 1;
+  // Opaque continuation for the same owner and month.
+  optional string next_page_token = 2;
+}
 
 // Typed gRPC error detail shared by Ledger and Gateway.
 message BudgetExceededDetail {

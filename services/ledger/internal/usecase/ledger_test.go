@@ -99,6 +99,17 @@ func (r *budgets) ListByPeriod(context.Context, uuid.UUID, time.Time, time.Time)
 	return []domain.Budget{r.b}, nil
 }
 
+func (r *budgets) MonthPage(_ context.Context, user uuid.UUID, month time.Time, after uuid.UUID, limit int) ([]domain.Budget, error) {
+	if after != uuid.Nil {
+		return []domain.Budget{r.b}, nil
+	}
+	list := make([]domain.Budget, limit)
+	for i := range list {
+		list[i] = r.b
+	}
+	return list, nil
+}
+
 type entries struct {
 	TransactionRepository
 	rows  []domain.Transaction
@@ -129,6 +140,7 @@ type counter struct {
 	n int64
 }
 
+func (r *counter) Get(context.Context, uuid.UUID) (int64, error)       { return r.n, nil }
 func (r *counter) Increment(context.Context, uuid.UUID) (int64, error) { r.n++; return r.n, nil }
 
 type locks struct{ names []string }
@@ -200,7 +212,7 @@ func TestLedgerWrites(t *testing.T) {
 			t.Fatal("unexpected upsert result")
 		}
 	}
-	items, err := l.ListBudgets(ctx, user, month)
+	items, _, err := l.ListBudgets(ctx, user, month, nil)
 	if err != nil || len(items) != 1 || items[0].CategoryName != c.Name {
 		t.Fatal("budget list")
 	}
@@ -222,5 +234,31 @@ func TestLedgerWrites(t *testing.T) {
 	in.CategoryID = &c.ID
 	if _, err = in.filter(user); !errors.Is(err, domain.ErrInvalidPage) {
 		t.Fatal("changed filter")
+	}
+}
+
+func TestBudgetContinuation(t *testing.T) {
+	user := uuid.New()
+	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	c := domain.Category{ID: uuid.New(), UserID: user, Name: "Еда"}
+	v := &counter{n: 10}
+	b := &budgets{b: domain.Budget{CategoryID: c.ID, Month: month}}
+	ledger := New(work{Tx: Tx{Categories: cats{c: c}, Budgets: b, Versions: v}})
+	_, next, err := ledger.ListBudgets(t.Context(), user, month, new(string))
+	if err != nil || next == nil {
+		t.Fatal("missing continuation")
+	}
+	items, end, err := ledger.ListBudgets(t.Context(), user, month, next)
+	if err != nil || len(items) != 1 || end != nil {
+		t.Fatal("last page")
+	}
+	for _, bad := range []string{"bad", strings.Replace(*next, "/10/", "/-1/", 1), strings.Replace(*next, c.ID.String(), uuid.Nil.String(), 1)} {
+		if _, _, err := ledger.ListBudgets(t.Context(), user, month, &bad); !errors.Is(err, domain.ErrInvalidPage) {
+			t.Fatal("invalid continuation accepted")
+		}
+	}
+	v.n++
+	if page, _, err := ledger.ListBudgets(t.Context(), user, month, next); !errors.Is(err, domain.ErrPageChanged) || page != nil {
+		t.Fatal("mixed versions")
 	}
 }

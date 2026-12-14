@@ -34,8 +34,8 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		schema.Register = func(reg grpc.ServiceRegistrar, db *pgxpool.Pool) {
-			transportgrpc.Bind(reg, usecase.New(postgres.NewUsers(db), passwords, signer))
+		schema.Register = func(reg grpc.ServiceRegistrar, db *pgxpool.Pool, ready func() bool) {
+			transportgrpc.Bind(reg, usecase.New(postgres.NewUsers(db), passwords, signer), ready)
 		}
 	}
 	return grpcapp.Run(ctx, "auth", 50051, args, schema)

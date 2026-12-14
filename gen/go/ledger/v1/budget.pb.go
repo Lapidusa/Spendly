@@ -227,8 +227,10 @@ func (x *UpsertBudgetResponse) GetCreated() bool {
 }
 
 type ListBudgetsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Month         string                 `protobuf:"bytes,1,opt,name=month,proto3" json:"month,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Month string                 `protobuf:"bytes,1,opt,name=month,proto3" json:"month,omitempty"`
+	// Omitted keeps the original unpaged contract. Send "" for the first page.
+	PageToken     *string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -270,9 +272,18 @@ func (x *ListBudgetsRequest) GetMonth() string {
 	return ""
 }
 
+func (x *ListBudgetsRequest) GetPageToken() string {
+	if x != nil && x.PageToken != nil {
+		return *x.PageToken
+	}
+	return ""
+}
+
 type ListBudgetsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*Budget              `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Items []*Budget              `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// Opaque continuation for the same owner and month.
+	NextPageToken *string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3,oneof" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -312,6 +323,13 @@ func (x *ListBudgetsResponse) GetItems() []*Budget {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *ListBudgetsResponse) GetNextPageToken() string {
+	if x != nil && x.NextPageToken != nil {
+		return *x.NextPageToken
+	}
+	return ""
 }
 
 // Typed gRPC error detail shared by Ledger and Gateway.
@@ -407,11 +425,16 @@ const file_ledger_v1_budget_proto_rawDesc = "" +
 	"limitMinor\"c\n" +
 	"\x14UpsertBudgetResponse\x121\n" +
 	"\x06budget\x18\x01 \x01(\v2\x19.spendly.ledger.v1.BudgetR\x06budget\x12\x18\n" +
-	"\acreated\x18\x02 \x01(\bR\acreated\"*\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"]\n" +
 	"\x12ListBudgetsRequest\x12\x14\n" +
-	"\x05month\x18\x01 \x01(\tR\x05month\"F\n" +
+	"\x05month\x18\x01 \x01(\tR\x05month\x12\"\n" +
+	"\n" +
+	"page_token\x18\x02 \x01(\tH\x00R\tpageToken\x88\x01\x01B\r\n" +
+	"\v_page_token\"\x87\x01\n" +
 	"\x13ListBudgetsResponse\x12/\n" +
-	"\x05items\x18\x01 \x03(\v2\x19.spendly.ledger.v1.BudgetR\x05items\"\xaa\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x19.spendly.ledger.v1.BudgetR\x05items\x12+\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tH\x00R\rnextPageToken\x88\x01\x01B\x12\n" +
+	"\x10_next_page_token\"\xaa\x01\n" +
 	"\x14BudgetExceededDetail\x12\x1f\n" +
 	"\vlimit_minor\x18\x01 \x01(\x03R\n" +
 	"limitMinor\x12\x1f\n" +
@@ -459,6 +482,8 @@ func file_ledger_v1_budget_proto_init() {
 	if File_ledger_v1_budget_proto != nil {
 		return
 	}
+	file_ledger_v1_budget_proto_msgTypes[3].OneofWrappers = []any{}
+	file_ledger_v1_budget_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

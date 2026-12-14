@@ -13,6 +13,17 @@ import (
 	"github.com/Lapidusa/Spendly/services/ledger/internal/usecase"
 )
 
+func (s *Server) owner(ctx context.Context) (uuid.UUID, error) {
+	id, ok := rpcmeta.User(ctx)
+	if !ok {
+		return uuid.Nil, rpcfault.Named("UNAUTHENTICATED").Err()
+	}
+	if !s.ready() {
+		return uuid.Nil, rpcfault.Named("SERVICE_UNAVAILABLE").Err()
+	}
+	return id, nil
+}
+
 func optionalID(value *string) (*uuid.UUID, error) {
 	if value == nil {
 		return nil, nil
@@ -32,9 +43,9 @@ func optionalDay(value *string) (*time.Time, error) {
 }
 
 func (s *Server) CreateTransaction(ctx context.Context, r *pb.CreateTransactionRequest) (*pb.CreateTransactionResponse, error) {
-	user, ok := rpcmeta.User(ctx)
-	if !ok {
-		return nil, rpcfault.Named("UNAUTHENTICATED").Err()
+	user, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
 	}
 	day, err := CalendarDay(r.OccurredOn)
 	if err != nil {
@@ -60,9 +71,9 @@ func (s *Server) CreateTransaction(ctx context.Context, r *pb.CreateTransactionR
 }
 
 func (s *Server) ListTransactions(ctx context.Context, r *pb.ListTransactionsRequest) (*pb.ListTransactionsResponse, error) {
-	user, ok := rpcmeta.User(ctx)
-	if !ok {
-		return nil, rpcfault.Named("UNAUTHENTICATED").Err()
+	user, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
 	}
 	from, err := optionalDay(r.From)
 	if err != nil {
@@ -99,9 +110,9 @@ func budgetMessage(b usecase.Budget) *pb.Budget {
 }
 
 func (s *Server) UpsertBudget(ctx context.Context, r *pb.UpsertBudgetRequest) (*pb.UpsertBudgetResponse, error) {
-	user, ok := rpcmeta.User(ctx)
-	if !ok {
-		return nil, rpcfault.Named("UNAUTHENTICATED").Err()
+	user, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
 	}
 	month, err := CalendarMonth(r.Month)
 	if err != nil {
@@ -115,19 +126,19 @@ func (s *Server) UpsertBudget(ctx context.Context, r *pb.UpsertBudgetRequest) (*
 }
 
 func (s *Server) ListBudgets(ctx context.Context, r *pb.ListBudgetsRequest) (*pb.ListBudgetsResponse, error) {
-	user, ok := rpcmeta.User(ctx)
-	if !ok {
-		return nil, rpcfault.Named("UNAUTHENTICATED").Err()
+	user, err := s.owner(ctx)
+	if err != nil {
+		return nil, err
 	}
 	month, err := CalendarMonth(r.Month)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.ledger.ListBudgets(ctx, user, month)
+	items, next, err := s.ledger.ListBudgets(ctx, user, month, r.PageToken)
 	if err != nil {
 		return nil, err
 	}
-	resp := &pb.ListBudgetsResponse{}
+	resp := &pb.ListBudgetsResponse{NextPageToken: next}
 	for _, item := range items {
 		resp.Items = append(resp.Items, budgetMessage(item))
 	}

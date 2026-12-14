@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +21,9 @@ type DBTX interface {
 }
 
 var ErrRetryable = errors.New("transaction must be retried from the beginning")
+
+// ErrUnavailable describes connectivity, not whether a write can be retried.
+var ErrUnavailable = errors.New("database unavailable")
 var ErrConstraint = errors.New("invalid stored value")
 
 // Classify preserves cancellation and uses SQLSTATE, never the text of the server error.
@@ -30,12 +36,22 @@ func Classify(ctx context.Context, err error) error {
 	}
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
+		if strings.HasPrefix(pg.Code, "08") {
+			return errors.Join(ErrUnavailable, err)
+		}
 		switch pg.Code {
+		case "57P01", "57P02", "57P03", "53300":
+			return errors.Join(ErrUnavailable, err)
 		case "40001", "40P01":
 			return errors.Join(ErrRetryable, err)
 		case "23502", "23503", "23505", "23514", "22003":
 			return errors.Join(ErrConstraint, err)
 		}
+	}
+	var connect *pgconn.ConnectError
+	var network *net.OpError
+	if errors.As(err, &connect) || errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errors.Join(ErrUnavailable, err)
 	}
 	return err
 }

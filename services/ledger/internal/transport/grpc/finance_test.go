@@ -21,7 +21,8 @@ var errBlocked = errors.New("unexpected repository access")
 func (blockedWork) Within(context.Context, func(usecase.Tx) error) error { return errBlocked }
 
 func TestFinanceValidationBeforeWork(t *testing.T) {
-	server := Server{ledger: usecase.New(blockedWork{})}
+	ready := false
+	server := Server{ready: func() bool { return ready }, ledger: usecase.New(blockedWork{})}
 	ctx := t.Context()
 	check := func(err error, reason string) {
 		t.Helper()
@@ -38,6 +39,9 @@ func TestFinanceValidationBeforeWork(t *testing.T) {
 	_, err = server.UpsertBudget(ctx, &pb.UpsertBudgetRequest{})
 	check(err, "UNAUTHENTICATED")
 	ctx = rpcmeta.WithVerifiedUser(ctx, uuid.New())
+	_, err = server.ListBudgets(ctx, &pb.ListBudgetsRequest{Month: "2026-12"})
+	check(err, "SERVICE_UNAVAILABLE")
+	ready = true
 	invalid := ""
 	badDate := "2027-02-29"
 	zero := int32(0)

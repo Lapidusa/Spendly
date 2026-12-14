@@ -46,7 +46,7 @@ func (testIssuer) Issue(uuid.UUID) (string, time.Duration, error) {
 
 func TestAuthMessages(t *testing.T) {
 	repo := new(accounts)
-	server := Server{auth: usecase.New(repo, testPasswords{}, testIssuer{})}
+	server := Server{ready: func() bool { return true }, auth: usecase.New(repo, testPasswords{}, testIssuer{})}
 	ctx := t.Context()
 	if _, err := server.Register(ctx, &pb.RegisterRequest{}); err != domain.ErrInvalidUser {
 		t.Fatal("empty registration")
@@ -62,5 +62,15 @@ func TestAuthMessages(t *testing.T) {
 	result, err := server.Login(ctx, &pb.LoginRequest{Email: email, Password: "example-password"})
 	if err != nil || result.Token.TokenType != "Bearer" || result.Token.ExpiresIn != 900 || result.Token.AccessToken == "" {
 		t.Fatal("token mapping")
+	}
+}
+func TestUnavailableAuthStorage(t *testing.T) {
+	server := Server{ready: func() bool { return false }}
+	_, registerErr := server.Register(t.Context(), &pb.RegisterRequest{})
+	_, loginErr := server.Login(t.Context(), &pb.LoginRequest{})
+	for _, err := range []error{registerErr, loginErr} {
+		if rpcfault.From(err).Reason != "SERVICE_UNAVAILABLE" {
+			t.Fatal("request reached unavailable storage")
+		}
 	}
 }

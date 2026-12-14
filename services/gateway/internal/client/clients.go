@@ -42,7 +42,7 @@ func New(cfg config.Config, log *slog.Logger) (*Clients, error) {
 		a.Close()
 		return nil, err
 	}
-	return &Clients{authv1.NewAuthServiceClient(a), ledgerv1.NewLedgerServiceClient(l), a, l}, nil
+	return &Clients{authv1.NewAuthServiceClient(a), ledgerClient{ledgerv1.NewLedgerServiceClient(l), cfg.RequestTimeout}, a, l}, nil
 }
 
 func (c *Clients) Close() error { return errors.Join(c.authConn.Close(), c.ledgerConn.Close()) }

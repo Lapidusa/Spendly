@@ -47,3 +47,17 @@ func (r *Budgets) ListByPeriod(ctx context.Context, user uuid.UUID, from, to tim
 	}
 	return many[domain.Budget](ctx, r.db, "SELECT "+budgetFields+" FROM public.budgets WHERE user_id=$1 AND month BETWEEN $2 AND $3 ORDER BY month,category_id", user, from, to)
 }
+
+// MonthPage follows the budgets_owner_month index in category ID order.
+func (r *Budgets) MonthPage(ctx context.Context, user uuid.UUID, month time.Time, after uuid.UUID, limit int) ([]domain.Budget, error) {
+	month, err := domain.Month(month)
+	if err != nil {
+		return nil, err
+	}
+	if limit < 1 {
+		return nil, domain.ErrInvalidPage
+	}
+	return many[domain.Budget](ctx, r.db, "SELECT "+budgetFields+` FROM public.budgets
+ WHERE user_id=$1 AND month=$2 AND category_id>$3
+ ORDER BY category_id LIMIT $4`, user, month, after, limit)
+}
