@@ -2,7 +2,7 @@
 
 Учебный проект магистратуры МФТИ по Go. Spendly предназначен для учёта личных доходов и расходов, контроля месячных бюджетов и аналитики, в том числе из Google Таблиц.
 
-**Этап 7.** Gateway принимает регистрацию и вход через Auth, локально проверяет JWT и вызывает Ledger по gRPC. Через HTTP можно устанавливать месячные лимиты, создавать расходы и доходы, запрашивать бюджеты и страницы операций. Работают `GET /ping`, `GET /ready` и `GET /api/auth/me`. Защищённый `GET /api/reports/summary` возвращает сводку за период. Ledger кеширует её в Redis по владельцу, периоду и версии данных. Импорт и экспорт CSV пока возвращают gRPC `Unimplemented`.
+**Этап 8.** Gateway принимает регистрацию и вход через Auth, локально проверяет JWT и вызывает Ledger по gRPC. Через HTTP можно устанавливать месячные лимиты, создавать расходы и доходы, запрашивать бюджеты и страницы операций. Работают `GET /ping`, `GET /ready` и `GET /api/auth/me`. Защищённый `GET /api/reports/summary` возвращает сводку за период. Ledger кеширует её в Redis по владельцу, периоду и версии данных. Через потоковые RPC Ledger доступны загрузка CSV с проверкой каждой записи и выгрузка операций за период.
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
 
 ## Стек и окружение
 
-Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5, go-redis/v9 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 7 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
+Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5, go-redis/v9 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 8 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
 
 ## Первый запуск в PowerShell
 
@@ -49,7 +49,7 @@ docker compose exec -T auth /auth healthcheck
 docker compose exec -T ledger /ledger healthcheck
 ```
 
-`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` вызывает Register и Login с пустыми полями и ожидает `InvalidArgument`, проверяет `Unauthenticated` без владельца на пяти методах Ledger, включая `GetSummary`. Она проверяет структурированные причины ошибок без записи данных. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
+`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` вызывает Register и Login с пустыми полями и ожидает `InvalidArgument`, проверяет `Unauthenticated` без владельца на семи методах Ledger, включая оба потока CSV. Она проверяет структурированные причины ошибок без записи данных. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
 
 ## Регистрация, вход и проверка JWT
 
@@ -187,6 +187,100 @@ Invoke-SpendlyCurl transactions ($extra.Replace('2026-12-10','2027-01-01'))
 ```json
 {"error":{"code":"BUDGET_EXCEEDED","message":"Превышен лимит бюджета","details":{"limit_minor":100000,"spent_minor":100000,"remaining_minor":0,"requested_minor":1},"request_id":"9a74f91c-e594-4d37-bc15-e42e674a8854"}}
 ```
+
+## Импорт и экспорт CSV
+
+### Демонстрация в PowerShell 7 и curl.exe
+
+Выполните из корня проекта на запущенном локальном стенде. Каждый запуск создаёт нового демонстрационного пользователя и бюджет. [Контрольный файл](examples/transactions.csv) содержит девять записей, включая повторы и ошибки. [Короткий пример](examples/transactions-small.csv) показывает формат без описаний и ключей. PowerShell отправляет файл через `-InFile`, cURL повторяет исходные байты через `--data-binary`. Токен передаётся cURL через стандартный ввод.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api'
+$credentials = @{
+    email = "csv-$([guid]::NewGuid())@example.test"
+    password = "Demo!9$([guid]::NewGuid().ToString('N'))"
+} | ConvertTo-Json -Compress
+$post = @{ Method='Post'; ContentType='application/json'; Body=$credentials }
+$null = Invoke-RestMethod @post -Uri "$api/auth/register"
+$login = Invoke-RestMethod @post -Uri "$api/auth/login"
+$headers = @{ Authorization = "Bearer $($login.access_token)" }
+
+$budget = '{"category_name":"Продукты","month":"2026-12","limit_minor":100000}'
+$null = Invoke-RestMethod -Method Post -Uri "$api/budgets" -Headers $headers -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($budget))
+$period = 'from=2026-12-01&to=2026-12-31'
+$summary = "$api/reports/summary?$period"
+$null = Invoke-RestMethod -Uri $summary -Headers $headers
+$null = Invoke-RestMethod -Uri $summary -Headers $headers
+
+$file = (Resolve-Path .\examples\transactions.csv).Path
+$upload = "$api/transactions/import"
+$first = Invoke-RestMethod -Uri $upload -Method Post -Headers $headers -ContentType 'text/csv; charset=utf-8' -InFile $file
+$first.errors | Format-Table row,code,message
+$report = Invoke-RestMethod -Uri $summary -Headers $headers
+$report | Format-List income_minor,expense_minor,balance_minor
+$report.budget | Format-List budget_minor,remaining_minor,budget_usage_basis_points
+$null = Invoke-RestMethod -Uri $summary -Headers $headers
+
+$raw = "Authorization: $($headers.Authorization)" |
+    curl.exe -fsS -H '@-' -H 'Content-Type: text/csv; charset=utf-8' --data-binary "@$file" "$upload"
+if ($LASTEXITCODE) { throw 'CSV upload failed' }
+$repeat = $raw | ConvertFrom-Json
+$first,$repeat | Format-Table processed,imported,replayed,rejected,errors_truncated
+$null = Invoke-RestMethod -Uri $summary -Headers $headers
+
+$out = Join-Path $env:TEMP "transactions-$([guid]::NewGuid()).csv"
+"Authorization: $($headers.Authorization)" |
+    curl.exe -fsS -H '@-' --output "$out" "$api/transactions/export.csv?$period"
+if ($LASTEXITCODE) { throw 'CSV download failed' }
+$rows = @(Import-Csv -Encoding utf8 -LiteralPath $out)
+$rows | Format-Table
+$rows.Count
+```
+
+| Загрузка | processed | imported | replayed | rejected | errors_truncated |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Первая | 9 | 4 | 1 | 4 | false |
+| Повтор | 9 | 0 | 5 | 4 | false |
+
+В строке 3 ожидается BUDGET_EXCEEDED, в строке 7 IDEMPOTENCY_CONFLICT, в строках 8 и 9 VALIDATION_ERROR из-за суммы и даты. Первая покупка на 70000 проходит, следующая на 40000 превышает лимит. Доход 50000 не пополняет бюджет. Покупка на 30000 исчерпывает его точно.
+
+Декабрьский отчёт покажет доход 50000, расходы 101250 и баланс −51250 копеек. У продуктов остаток 0 и использование 10000 б.п., у кафе бюджет отсутствует. До и после первого импорта два чтения дают MISS → HIT. После повтора сохраняется HIT при действующем TTL. Выгрузка содержит четыре записи. Запрос за 2–3 декабря даёт только доход 50000.
+
+### POST /api/transactions/import
+
+Передайте исходные байты UTF-8 в теле POST с `Content-Type: text/csv` или `text/csv; charset=utf-8`. JWT обязателен. Параметры query, заголовок Idempotency-Key для всего файла, сжатие тела и multipart не поддерживаются. Для проверяемого повтора добавьте ключ в каждую строку.
+
+| Колонка | Правила |
+| --- | --- |
+| `kind` | Обязательно `expense` или `income` |
+| `amount_minor` | Обязательное целое число копеек от 1 до 9223372036854775807 без знака и дробной части |
+| `category_name` | Обязательная категория, нормализация и предел 100 символов как у одиночной операции |
+| `occurred_on` | Обязательная дата операции YYYY-MM-DD от 0001-01-02 до 9999-12-31 |
+| `description` | Необязательная колонка, до 1000 символов. Отсутствие колонки даёт null, пустая ячейка даёт пустую строку. Различие учитывается при повторе |
+| `idempotency_key` | Необязательный ненулевой UUID в каноническом нижнем регистре. Пустая ячейка означает операцию без ключа |
+
+Первая физическая строка — заголовок. Порядок колонок свободный, имена точные, повторы и лишние поля запрещены. Разделитель — запятая. Допускаются BOM в начале, LF, CRLF и последняя запись без перевода строки. Значения с запятыми и переносами заключайте в двойные кавычки. Внутреннюю двойную кавычку удваивайте. Пустые строки между записями пропускаются. Для многострочной записи `row` указывает физическую строку её начала. CRLF внутри поля преобразуется в LF.
+
+Пустой файл, неверный UTF-8, неверный заголовок или синтаксическая ошибка кавычек отклоняют весь файл до первой записи. Только заголовок даёт 200 и нулевые счётчики. Ошибки числа полей, даты, суммы, категории, ключа или бизнес-правил отклоняют отдельную запись. В ответе 200 выполняется `processed = imported + replayed + rejected`. Счётчик imported включает только новые фиксации. Возвращаются первые 100 ошибок по порядку, при большем количестве `errors_truncated` равно true. Счётчики остаются полными.
+
+Один читатель проверяет структуру до конца файла. При повторном проходе работники параллельно готовят записи. В работе одновременно до `2 × CSV_WORKERS` записей на файл, включая готовые результаты в ожидании очереди. Один писатель фиксирует каждую операцию в собственной транзакции по порядку файла через общую с POST логику. У независимых запросов общего порядка нет. Каждая новая операция меняет версию отчёта. Повторы с тем же владельцем, ключом и нормализованными данными возвращают replayed. С тем же ключом и другими данными возникает IDEMPOTENCY_CONFLICT.
+
+При потере связи или ошибке БД во время применения ранее зафиксированные операции остаются. Результат последнего COMMIT может быть неизвестен клиенту. Повторите исходный файл с прежними ключами и теми же данными. Ранее отклонённая строка может пройти, если условия изменились. Без ключей повтор способен создать дубли.
+
+### GET /api/transactions/export.csv
+
+JWT обязателен. Укажите по желанию `from` и/или `to` в формате даты операции. Обе границы включены. Без дат возвращаются все операции владельца. Тело, повторы параметров и другие фильтры запрещены. Порядок совпадает со списком операций, по убыванию даты и UUID. Один SQL-запрос читает согласованный снимок последовательно. Предел страницы на экспорт не распространяется.
+
+Ответ — UTF-8 `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="transactions.csv"`, `Cache-Control: no-store`. Заголовок `kind,amount_minor,occurred_on,category_name,description` присутствует даже при пустом результате. UUID владельца, служебные поля и ключи повторов в файл не попадают. Пустое и отсутствующее описание в выгрузке совпадают. При обратном импорте обе формы станут пустой строкой. Повторная загрузка экспорта без добавленных ключей создаёт новые операции.
+
+Для табличных редакторов Ledger добавляет апостроф перед текстом, если после начальных пробельных, управляющих или форматирующих символов видит `=`, `+`, `-`, `@` или апостроф. Исходный текст в PostgreSQL сохраняется. При обратном импорте защитный апостроф остаётся частью текста и может повлиять на категорию или длину поля. Для просмотра задавайте текстовый тип колонок. После ошибки уже начатой загрузки Gateway разрывает HTTP-поток. Проверяйте код завершения скачивания и отбрасывайте неполный файл.
+
+### Ограничения CSV и ошибки
+
+- `CSV_MAX_FILE_SIZE` — 5242880 байт по умолчанию, допустимо 1–16777216. Gateway и Ledger считают фактические байты независимо. Gateway отправляет metadata и блоки до 64 КиБ, Ledger хранит ограниченный буфер одного файла в памяти до получения EOF. Указанный размер в metadata служит подсказкой.
+- `CSV_MAX_ROWS` — 10000 логических записей данных по умолчанию, допустимо 1–100000. `CSV_WORKERS` — 4 по умолчанию, допустимо 1–32. Обе настройки применяются в Ledger. Эти лимиты относятся к импорту.
+- `GRPC_STREAM_TIMEOUT` по умолчанию 2 минуты. Для CSV Gateway задаёт отдельные сроки чтения и записи HTTP, оставляя 5 секунд на передачу ошибки. Обычные unary RPC сохраняют срок 3 секунды. На одно сообщение CSV действует предел 1 МиБ.
+- Ошибки запроса сохраняют JSON с `error.code`, `message`, `details` и `request_id`. Некорректный формат или период дают 400, отсутствие действующего JWT — 401, превышение лимита байтов или строк — 413 FILE_TOO_LARGE, неверный Content-Type — 415. При недоступной службе или перегрузке возможен 503, при истечении времени — 504. Это относится и к экспорту до передачи первого блока.
 
 ## Сводный отчёт по расходам и бюджетам
 
@@ -450,6 +544,8 @@ lint выполняет go vet. В командах со скриптом выб
 Два тестовых Gateway подключены к разным процессам Ledger с общей тестовой БД и Redis. Для пяти гонок выполняются по три пары одновременных запросов. Проверяются ответы, записи, суммы, версии и соответствие каждого HTTP request ID журналу нужного Ledger. Сценарий также проверяет откат при ошибке версии, отмену ожидания блокировки и повтор с исходным ключом после перезапуска БД. Дополнительно проверяются 4000 бюджетов в одном месяце, устаревшие страницы, /ready при блокировке таблицы, HTTP при недоступности PostgreSQL и отсутствие тестовых email в журналах. Для отчёта выполняются TestSummarySnapshot, TestSummaryPostgresOverflow, TestSummaryFlow, TestSummaryEdges и TestLargeSummary. Они проверяют параллельную запись, выход за диапазон сумм, точные итоги за два месяца, изоляцию владельцев, граничные даты, 101 покупку в один день и 4 000 категорий через gRPC и HTTP. Режим `test-integration-race` собирает и тесты, и службы с детектором гонок.
 
 В обоих прогонах TestRedisSummaryTTL измеряет PTTL и проверяет истечение, восстановление повреждённого значения и пропуск крупных отчётов. TestCachedSnapshot проверяет чтение во время 60 покупок. TestCacheFlow повторяет контрольный набор и сопоставляет HTTP-запросы с журналами обоих Ledger. Сценарии TestCacheColdStart, TestCacheOffline и TestCacheRestored проверяют работу при недоступности и восстановлении Redis. При остановке PostgreSQL дополнительно проверяется отказ в выдаче прогретого отчёта. В выводе ищите строки `Verified cache`, `PTTL ms` и `cached snapshots`.
+
+Для CSV запущены два Ledger с 4 и 1 работником. TestCSVFlow сверяет результат, Request ID, версию, коды ошибок, кеш и выгрузку с БД и HTTP. TestCSVTransport проверяет поток, лимиты, отмену и 1100 операций за один день. TestCSVConcurrency проверяет конкурирующие POST и импорты, отмену после двух COMMIT и безопасный повтор. TestCSVExportRelease проверяет освобождение соединения и согласованность выборки. Сетевой TestCSVAbortAfterHeaders проверяет обрыв HTTP при поздней ошибке.
 
 ## Структура
 
