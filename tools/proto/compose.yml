@@ -1,0 +1,7 @@
+services:
+  generator:
+    build: .
+    network_mode: none
+    volumes:
+      - ../../api/proto:/src:ro
+      - ../../gen/go:/out

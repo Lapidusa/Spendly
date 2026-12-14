@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package spendly.ledger.v1;
+
+option go_package = "github.com/Lapidusa/Spendly/gen/go/ledger/v1;ledgerv1";
+
+message GetSummaryRequest {
+  string from = 1;
+  string to = 2;
+}
+message GetSummaryResponse {
+  string from = 1;
+  string to = 2;
+  int64 income_minor = 3;
+  int64 expense_minor = 4;
+  int64 balance_minor = 5;
+  BudgetUsage budget = 6; // Present if any covered category-month has a limit.
+  repeated CategorySummary categories = 7;
+}
+message BudgetUsage {
+  int64 budget_minor = 1;
+  int64 remaining_minor = 2;
+  int64 budget_usage_basis_points = 3; // 10000 = 100%.
+}
+message CategorySummary {
+  string category_id = 1;
+  string category_name = 2;
+  int64 income_minor = 3;
+  int64 spent_minor = 4;
+  BudgetUsage budget = 5; // Aggregates only months with a budget.
+  int64 expense_share_basis_points = 6;
+  repeated MonthSummary months = 7;
+}
+message MonthSummary {
+  string month = 1;
+  int64 spent_minor = 2;
+  BudgetUsage budget = 3; // Absent if there is no budget in this month.
+}

@@ -3,7 +3,9 @@ package grpcapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"google.golang.org/grpc"
 	"io/fs"
 	"net"
 	"os"
@@ -18,6 +20,8 @@ import (
 )
 
 type Schema struct {
+	Register     func(grpc.ServiceRegistrar)
+	MapError     func(error) error
 	Files        fs.FS
 	ReadinessSQL string
 }
@@ -67,9 +71,16 @@ func Run(ctx context.Context, service string, defaultPort int, args []string, sc
 		return fmt.Errorf("schema readiness: %w", err)
 	}
 	log.Info("database ready")
+	unary, e1 := settings.Duration("GRPC_REQUEST_TIMEOUT", 3*time.Second)
+	stream, e2 := settings.Duration("GRPC_STREAM_TIMEOUT", 2*time.Minute)
+	interval, e3 := settings.Duration("GRPC_HEALTH_INTERVAL", 2*time.Second)
+	probeTimeout, e4 := settings.Duration("GRPC_HEALTH_TIMEOUT", time.Second)
+	if err := errors.Join(e1, e2, e3, e4); err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	return grpcutil.Serve(ctx, listener, cfg.ShutdownTimeout, log)
+	return grpcutil.Serve(ctx, listener, cfg.ShutdownTimeout, log, grpcutil.Options{Register: schema.Register, Policy: grpcutil.Policy{UnaryTimeout: unary, StreamTimeout: stream, MapError: schema.MapError}, Probe: pool.Ping, Interval: interval, ProbeTimeout: probeTimeout})
 }

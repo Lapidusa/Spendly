@@ -1,0 +1,109 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// All commands inherit the random project name, isolated network and fresh volumes.
+func checkOutages(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, race bool, checkContracts func() error) error {
+	run := func(args ...string) error { return command(ctx, args...).Run() }
+	build := []string{"run", "--rm", "--no-deps", "runner", "go", "build", "-mod=readonly"}
+	if race {
+		build = append(build, "-race")
+	}
+	build = append(build, "-o", "/out/", "./services/auth/cmd/auth", "./services/ledger/cmd/ledger", "./services/gateway/cmd/gateway")
+	if err := run(build...); err != nil {
+		return err
+	}
+	if err := run("up", "-d", "--no-deps", "gateway", "auth", "ledger"); err != nil {
+		return err
+	}
+
+	await := func(want string, args ...string) error {
+		timeout, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		for timeout.Err() == nil {
+			cmd := command(timeout, args...)
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			cmd.Stderr = &out
+			err := cmd.Run()
+			// The healthcheck CLI exits nonzero for the exact NOT_SERVING response.
+			value := strings.TrimSpace(out.String())
+			if (err == nil && value == want) || (want == "NOT_SERVING" && err != nil && strings.HasSuffix(value, "health status: NOT_SERVING")) {
+				return nil
+			}
+			select {
+			case <-timeout.Done():
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+		return fmt.Errorf("timed out waiting for %s from %v", want, args)
+	}
+	httpStatus := func(path, want string) error {
+		return await(want, "exec", "-T", "gateway", "curl", "--silent", "--max-time", "3", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:8080/"+path)
+	}
+	health := func(want string) error {
+		for _, svc := range []string{"auth", "ledger"} {
+			if err := await(want, "exec", "-T", svc, "/out/"+svc, "healthcheck"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := httpStatus("ready", "200"); err != nil {
+		return err
+	}
+	if err := run("exec", "-T", "gateway", "/out/gateway", "check-rpc"); err != nil {
+		return err
+	}
+	if err := checkContracts(); err != nil {
+		return err
+	}
+	for _, svc := range []string{"auth", "ledger"} {
+		if err := run("stop", svc); err != nil {
+			return err
+		}
+		if err := httpStatus("ready", "503"); err != nil {
+			return err
+		}
+		if err := httpStatus("ping", "200"); err != nil {
+			return err
+		}
+		if err := run("start", svc); err != nil {
+			return err
+		}
+		if err := httpStatus("ready", "200"); err != nil {
+			return err
+		}
+		fmt.Println(svc, "outage: /ping 200, /ready 503 -> 200")
+	}
+	if err := run("stop", "postgres"); err != nil {
+		return err
+	}
+	if err := health("NOT_SERVING"); err != nil {
+		return err
+	}
+	if err := httpStatus("ready", "503"); err != nil {
+		return err
+	}
+	if err := httpStatus("ping", "200"); err != nil {
+		return err
+	}
+	if err := run("start", "postgres"); err != nil {
+		return err
+	}
+	if err := health("SERVING"); err != nil {
+		return err
+	}
+	if err := httpStatus("ready", "200"); err != nil {
+		return err
+	}
+	fmt.Println("PostgreSQL outage: both health services NOT_SERVING -> SERVING, /ready 503 -> 200")
+	return nil
+}

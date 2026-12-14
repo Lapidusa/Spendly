@@ -1,8 +1,11 @@
 .DEFAULT_GOAL := help
+.PHONY: proto proto-lint proto-check
+proto proto-lint proto-check:
+	docker compose -f tools/proto/compose.yml run --rm --build generator $@
 .PHONY: help build up down restart ps logs test test-race cover lint fmt vet tidy migrate-up migrate-status migrate-auth-up migrate-ledger-up migrate-auth-down migrate-ledger-down test-integration test-integration-race
 
 help:
-	@echo "build up down restart ps logs test test-race cover lint fmt vet tidy migrate-up migrate-status migrate-auth-up migrate-ledger-up migrate-auth-down migrate-ledger-down test-integration test-integration-race"
+	@echo "proto proto-lint proto-check build up down restart ps logs test test-race cover lint fmt vet tidy migrate-up migrate-status migrate-auth-up migrate-ledger-up migrate-auth-down migrate-ledger-down test-integration test-integration-race"
 build:
 	docker compose build
 up:

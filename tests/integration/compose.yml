@@ -20,6 +20,39 @@ services:
       interval: 1s
       timeout: 3s
       retries: 45
+  auth:
+    image: spendly-integration-go:1.27.5
+    command: ["/out/auth"]
+    volumes: [bin:/out:ro]
+    environment:
+      APP_ENV: test
+      POSTGRES_HOST: postgres
+      DB_NAME: spendly_auth_test
+      DB_USER: test_auth
+      DB_PASSWORD: ${SPENDLY_TEST_AUTH:?use the integration runner}
+      GRPC_HEALTH_INTERVAL: 200ms
+      GRPC_HEALTH_TIMEOUT: 250ms
+  ledger:
+    image: spendly-integration-go:1.27.5
+    command: ["/out/ledger"]
+    volumes: [bin:/out:ro]
+    environment:
+      APP_ENV: test
+      POSTGRES_HOST: postgres
+      DB_NAME: spendly_ledger_test
+      DB_USER: test_ledger
+      DB_PASSWORD: ${SPENDLY_TEST_LEDGER:?use the integration runner}
+      GRPC_HEALTH_INTERVAL: 200ms
+      GRPC_HEALTH_TIMEOUT: 250ms
+  gateway:
+    image: spendly-integration-go:1.27.5
+    command: ["/out/gateway"]
+    volumes: [bin:/out:ro]
+    environment:
+      APP_ENV: test
+      AUTH_GRPC_ADDR: auth:50051
+      LEDGER_GRPC_ADDR: ledger:50052
+      GRPC_REQUEST_TIMEOUT: 1s
   runner:
     build:
       context: ../..
@@ -38,9 +71,12 @@ services:
       - ../../go.sum:/src/go.sum:ro
       - ../../internal:/src/internal:ro
       - ../../services:/src/services:ro
+      - bin:/out
+      - ../../gen:/src/gen:ro
       - ../../pkg:/src/pkg:ro
       - ../../tests:/src/tests:ro
       - gocache:/root/.cache/go-build
 volumes:
+  bin:
   pgdata:
   gocache:

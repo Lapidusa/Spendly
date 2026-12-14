@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package spendly.ledger.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Lapidusa/Spendly/gen/go/ledger/v1;ledgerv1";
+
+message Budget {
+  string id = 1;
+  string category_id = 2;
+  string category_name = 3;
+  string month = 4; // YYYY-MM.
+  int64 limit_minor = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+message UpsertBudgetRequest {
+  string category_name = 1;
+  string month = 2;
+  int64 limit_minor = 3; // Strictly positive.
+}
+message UpsertBudgetResponse {
+  Budget budget = 1;
+  bool created = 2;
+}
+message ListBudgetsRequest { string month = 1; }
+message ListBudgetsResponse { repeated Budget items = 1; }
+
+// Typed gRPC error detail shared by Ledger and Gateway.
+message BudgetExceededDetail {
+  int64 limit_minor = 1;
+  int64 spent_minor = 2;
+  int64 remaining_minor = 3;
+  int64 requested_minor = 4;
+}

@@ -2,13 +2,13 @@
 
 Учебный проект магистратуры МФТИ по Go. Spendly предназначен для учёта личных доходов и расходов, контроля месячных бюджетов и аналитики, в том числе из Google Таблиц.
 
-**Состояние на этапе 2.** Gateway обслуживает GET /ping. Auth и Ledger открывают пулы PostgreSQL, проверяют схему и отвечают на стандартный gRPC Health Check. Работают SQL-репозитории пользователей, категорий, бюджетов, транзакций и версий отчётов. Прикладные RPC, JWT, финансовые HTTP-методы, отчёты, CSV и интеграция с Google Таблицами запланированы.
+**Этап 3.** Gateway обслуживает `GET /ping` и `GET /ready`. Через два gRPC-соединения он проверяет готовность Auth и Ledger. Обе службы проверяют свои базы PostgreSQL. В контрактах v1 объявлены девять прикладных RPC. До подключения соответствующих usecase они возвращают `Unimplemented`. SQL-репозитории, миграции и изоляция данных работают с этапа 2.
 
 ```mermaid
 flowchart LR
     Client["Клиент"] -->|"HTTP 127.0.0.1:8080"| Gateway
-    Gateway -. "план · gRPC" .-> Auth
-    Gateway -. "план · gRPC" .-> Ledger
+    Gateway -->|gRPC| Auth
+    Gateway -->|gRPC| Ledger
     Auth -->|pgxpool| A[("spendly_auth")]
     Ledger -->|pgxpool| L[("spendly_ledger")]
     Ledger -. "план · кеш" .-> Redis
@@ -20,12 +20,12 @@ flowchart LR
 
 ## Стек и окружение
 
-Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 2 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
+Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 3 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
 
 ## Первый запуск в PowerShell
 
 ```powershell
-Set-Location 'D:\projects\Spendly'
+# Выполните в корне checkout Spendly.
 .\scripts\init-env.ps1
 docker compose config --quiet
 docker compose build
@@ -41,11 +41,13 @@ init-env.ps1 создаёт локальный .env из .env.example и зап�
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/ping
+curl.exe -i http://127.0.0.1:8080/ready
+docker compose exec -T gateway /gateway check-rpc
 docker compose exec -T auth /auth healthcheck
 docker compose exec -T ledger /ledger healthcheck
 ```
 
-Ожидаются HTTP 200, Content-Type: application/json, X-Request-ID и тело `{"status":"ok"}`. Обе команды gRPC печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
+`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` проверяет регистрацию обоих сервисов через типизированные клиенты. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
 
 ## PostgreSQL и миграции
 
@@ -106,6 +108,20 @@ go tool cover '-html=cover.out' '-o=coverage.html'
 
 lint выполняет go vet. В командах со скриптом выбирайте одну задачу за вызов.
 
+### Контракты gRPC
+
+Исходники находятся в `api/proto/{auth,ledger}/v1`, сгенерированный Go-код — в `gen/go`. Docker собирает приложения с готовыми bindings. Для изменения контракта выполните из корня проекта следующее.
+
+```powershell
+.\scripts\dev.ps1 proto
+.\scripts\dev.ps1 proto-lint
+.\scripts\dev.ps1 proto-check
+```
+
+Одноимённые цели доступны в Make. Одноразовый образ использует Buf 1.76.0, protoc-gen-go 1.36.12 и protoc-gen-go-grpc 1.6.2. Проверка сравнивает набор файлов и их содержимое с новой генерацией. В v1 добавляйте совместимые поля, при удалении резервируйте имена и номера. Несовместимое изменение требует новой версии пакета.
+
+В локальной сети Compose Gateway подключается к Auth и Ledger по plaintext gRPC. Имена и порты берутся из `AUTH_GRPC_ADDR` и `LEDGER_GRPC_ADDR`. Обычные вызовы ограничены `GRPC_REQUEST_TIMEOUT`, CSV-потоки — `GRPC_STREAM_TIMEOUT`. Оба сервиса проверяют БД с интервалом `GRPC_HEALTH_INTERVAL` и таймаутом `GRPC_HEALTH_TIMEOUT`. Вне доверенной сети потребуются TLS и аутентификация межсервисного клиента.
+
 ### Интеграционные тесты на PostgreSQL 17
 
 ```powershell
@@ -113,7 +129,7 @@ lint выполняет go vet. В командах со скриптом выб
 .\scripts\dev.ps1 test-integration-race
 ```
 
-Аналоги в Make — `make test-integration` и `make test-integration-race`. Для миграций доступны одноимённые цели Make. Тестовый сценарий через Go и Docker создаёт отдельный Compose-проект со случайным именем, собственными паролями и томом. Проверяет Up/Down/Up, репозитории и границы пользователей, повторяет конкурентные тесты, записывает синтетический набор, перезапускает тестовый PostgreSQL и сравнивает полные строки. В конце очищает ресурсы своего запуска. Основное окружение может продолжать работу.
+Аналоги в Make — `make test-integration` и `make test-integration-race`. Для миграций доступны одноимённые цели Make. Тестовый сценарий через Go и Docker создаёт отдельный Compose-проект со случайным именем, собственными паролями и томом. Проверяет Up/Down/Up, репозитории и границы пользователей, повторяет конкурентные тесты, записывает синтетический набор, проверяет все девять RPC на собранных бинарниках, останавливает по очереди тестовые Auth, Ledger и PostgreSQL, дожидается восстановления readiness и сравнивает полные строки после запуска базы. В конце очищает ресурсы своего запуска. Основное окружение может продолжать работу.
 
 ## Структура
 
@@ -126,8 +142,9 @@ internal/       настройки пулов, Goose, управление тр�
 pkg/            logger и grpcutil
 deployments/    первичная настройка PostgreSQL и запуск Redis
 scripts/        создание .env, команды разработки, проверка работающего стека
-api/            место для будущих protobuf и OpenAPI
-gen/go/         место для генерируемого Go-кода
+api/proto/      контракты auth/v1 и ledger/v1, настройки Buf
+gen/go/         готовые сообщения protobuf и gRPC bindings
+tools/proto/    зафиксированный генератор и проверка воспроизводимости
 tests/          интеграционный стенд, миграции и проверка рестарта; тесты репозиториев лежат рядом с кодом
 google-sheets/  будущая интеграция Apps Script
 examples/       будущие примеры

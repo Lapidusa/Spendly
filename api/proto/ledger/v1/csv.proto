@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package spendly.ledger.v1;
+
+option go_package = "github.com/Lapidusa/Spendly/gen/go/ledger/v1;ledgerv1";
+
+message ImportMetadata {
+  optional int64 size_bytes = 1; // Advisory; always count actual bytes received.
+}
+message ImportTransactionsRequest {
+  oneof part {
+    ImportMetadata metadata = 1; // First message, exactly once.
+    bytes chunk = 2; // Raw CSV bytes; a record may span several chunks.
+  }
+}
+message ImportRowError {
+  int32 row = 1;
+  string code = 2;
+  string message = 3;
+}
+message ImportTransactionsResponse {
+  int32 processed = 1;
+  int32 imported = 2;
+  int32 rejected = 3;
+  int32 replayed = 4;
+  repeated ImportRowError errors = 5;
+  bool errors_truncated = 6;
+}
+message ExportTransactionsRequest {
+  optional string from = 1;
+  optional string to = 2;
+}
+message ExportTransactionsResponse { bytes chunk = 1; }

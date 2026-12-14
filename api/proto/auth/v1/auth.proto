@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package spendly.auth.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Lapidusa/Spendly/gen/go/auth/v1;authv1";
+
+service AuthService {
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Login(LoginRequest) returns (LoginResponse);
+}
+message RegisterRequest {
+  string email = 1;
+  string password = 2;
+}
+message RegisterResponse { User user = 1; }
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+}
+message LoginResponse { AccessToken token = 1; }
+message User {
+  string id = 1;
+  string email = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+message AccessToken {
+  string access_token = 1;
+  string token_type = 2;
+  int64 expires_in = 3; // Seconds after issue.
+}

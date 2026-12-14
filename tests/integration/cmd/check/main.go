@@ -59,7 +59,7 @@ func run(race bool) (err error) {
 		return err
 	}
 	repos := []string{"./services/auth/internal/repository/postgres", "./services/ledger/internal/repository/postgres"}
-	if err := test("1", "Test", append(repos, "./internal/grpcapp")...); err != nil {
+	if err := test("1", "Test", append(repos, "./internal/grpcapp", "./services/gateway/internal/client", "./services/gateway/internal/response", "./services/ledger/internal/transport/grpc", "./services/auth/internal/transport/grpc", "./internal/rpcmeta", "./pkg/grpcutil")...); err != nil {
 		return err
 	}
 	if err := test("3", "^TestConcurrent", repos[1]); err != nil {
@@ -91,7 +91,7 @@ func run(race bool) (err error) {
 	if err != nil {
 		return err
 	}
-	if err = command(ctx, "restart", "postgres").Run(); err != nil {
+	if err = checkOutages(ctx, command, race, func() error { return test("1", "^TestApplicationContracts$", "./tests/integration") }); err != nil {
 		return err
 	}
 	if err = ready(); err != nil {
@@ -107,6 +107,22 @@ func run(race bool) (err error) {
 	if before == "" || before != after {
 		return errors.New("persistence snapshot mismatch")
 	}
+	var serviceLogs bytes.Buffer
+	logs := command(ctx, "logs", "--no-color", "gateway", "auth", "ledger")
+	logs.Stdout = &serviceLogs
+	if err := logs.Run(); err != nil {
+		return err
+	}
+	if strings.Contains(serviceLogs.String(), "WARNING: DATA RACE") {
+		return errors.New("race detector reported a service data race")
+	}
+	for _, setting := range env {
+		key, value, ok := strings.Cut(setting, "=")
+		if ok && (key == "SPENDLY_TEST_ADMIN" || key == "SPENDLY_TEST_AUTH" || key == "SPENDLY_TEST_LEDGER") && value != "" && strings.Contains(serviceLogs.String(), value) {
+			return errors.New("integration credentials found in service logs")
+		}
+	}
+	fmt.Println("Service logs checked for test credentials and race reports")
 	fmt.Printf("Persistence OK: %d complete rows identical after restart and repeated migrations; SHA-256 %x\n", strings.Count(after, "\n"), sha256.Sum256([]byte(after)))
 	return nil
 }

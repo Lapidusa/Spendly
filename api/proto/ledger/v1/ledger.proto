@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package spendly.ledger.v1;
+
+option go_package = "github.com/Lapidusa/Spendly/gen/go/ledger/v1;ledgerv1";
+
+import "ledger/v1/transaction.proto";
+import "ledger/v1/budget.proto";
+import "ledger/v1/report.proto";
+import "ledger/v1/csv.proto";
+
+service LedgerService {
+  rpc CreateTransaction(CreateTransactionRequest) returns (CreateTransactionResponse);
+  rpc ListTransactions(ListTransactionsRequest) returns (ListTransactionsResponse);
+  rpc UpsertBudget(UpsertBudgetRequest) returns (UpsertBudgetResponse);
+  rpc ListBudgets(ListBudgetsRequest) returns (ListBudgetsResponse);
+  rpc GetSummary(GetSummaryRequest) returns (GetSummaryResponse);
+  rpc ImportTransactions(stream ImportTransactionsRequest) returns (ImportTransactionsResponse);
+  rpc ExportTransactions(ExportTransactionsRequest) returns (stream ExportTransactionsResponse);
+}

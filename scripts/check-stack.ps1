@@ -25,6 +25,11 @@ try {
         if ($LASTEXITCODE -ne 0 -or $serving -ne 'SERVING') { throw "$name health RPC failed" }
         "$name gRPC SERVING"
     }
+    $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$GatewayPort/ready" -TimeoutSec 10
+    if ($ready.status -ne 'ready') { throw 'Unexpected /ready response' }
+    docker compose exec -T gateway /gateway check-rpc
+    if ($LASTEXITCODE -ne 0) { throw 'Gateway RPC registration check failed' }
+    'Named health and application RPCs verified through Gateway clients.'
     $sql = @'
 \getenv auth_db AUTH_DB_NAME
 \getenv ledger_db LEDGER_DB_NAME

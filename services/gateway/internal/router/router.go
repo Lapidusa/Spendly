@@ -1,6 +1,8 @@
 package router
 
 import (
+	"context"
+	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,10 +14,17 @@ import (
 	"github.com/Lapidusa/Spendly/services/gateway/internal/response"
 )
 
-func New(log *slog.Logger) *chi.Mux {
+func New(log *slog.Logger, ready func(context.Context) error) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Access(log), middleware.Recover(log))
 	r.Get("/ping", handler.Ping(log))
+	r.Get("/ready", func(w http.ResponseWriter, req *http.Request) {
+		if err := ready(req.Context()); err != nil {
+			response.GRPC(log, w, req, rpcfault.Named("SERVICE_UNAVAILABLE").Err())
+			return
+		}
+		response.JSON(log, w, http.StatusOK, map[string]string{"status": "ready"})
+	})
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		response.Error(log, w, http.StatusNotFound, "NOT_FOUND", "Маршрут не найден")
 	})

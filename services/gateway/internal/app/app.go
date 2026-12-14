@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Lapidusa/Spendly/pkg/logger"
+	"github.com/Lapidusa/Spendly/services/gateway/internal/client"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/config"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/router"
 )
@@ -25,14 +26,23 @@ func Run(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "healthcheck" {
 		return probe(ctx, port)
 	}
-	if len(args) != 0 {
-		return fmt.Errorf("usage: gateway [healthcheck]")
+	diagnose := len(args) == 1 && args[0] == "check-rpc"
+	if len(args) != 0 && !diagnose {
+		return fmt.Errorf("usage: gateway [healthcheck | check-rpc]")
 	}
 	log, err := logger.New(os.Stdout, "gateway", cfg.Environment)
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: router.New(log), ReadTimeout: cfg.ReadTimeout,
+	clients, err := client.New(cfg, log)
+	if err != nil {
+		return err
+	}
+	defer clients.Close()
+	if diagnose {
+		return clients.CheckContracts(ctx)
+	}
+	server := &http.Server{Handler: router.New(log, clients.Ready), ReadTimeout: cfg.ReadTimeout,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout, WriteTimeout: cfg.WriteTimeout, IdleTimeout: cfg.IdleTimeout}
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {
@@ -66,7 +76,7 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener, time
 func probe(ctx context.Context, port string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/ping", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/ready", nil)
 	if err != nil {
 		return err
 	}
@@ -76,7 +86,7 @@ func probe(ctx context.Context, port string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("ping returned %d", resp.StatusCode)
+		return fmt.Errorf("readiness returned %d", resp.StatusCode)
 	}
 	return nil
 }

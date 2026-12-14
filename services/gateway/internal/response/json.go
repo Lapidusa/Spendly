@@ -22,9 +22,12 @@ func JSON(log *slog.Logger, w http.ResponseWriter, status int, body any) {
 }
 
 func Error(log *slog.Logger, w http.ResponseWriter, status int, code, message string) {
+	writeError(log, w, status, code, message, map[string]any{})
+}
+func writeError(log *slog.Logger, w http.ResponseWriter, status int, code, message string, details map[string]any) {
 	JSON(log, w, status, struct {
 		Error ErrorBody `json:"error"`
 	}{
-		ErrorBody{Code: code, Message: message, Details: map[string]any{}, RequestID: w.Header().Get("X-Request-ID")},
+		ErrorBody{Code: code, Message: message, Details: details, RequestID: w.Header().Get("X-Request-ID")},
 	})
 }

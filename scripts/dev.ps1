@@ -1,10 +1,11 @@
-param([ValidateSet('help','build','up','down','restart','ps','logs','test','test-race','cover','lint','fmt','vet','tidy','migrate-up','migrate-status','migrate-auth-up','migrate-ledger-up','migrate-auth-down','migrate-ledger-down','test-integration','test-integration-race')]
+param([ValidateSet('proto','proto-lint','proto-check','help','build','up','down','restart','ps','logs','test','test-race','cover','lint','fmt','vet','tidy','migrate-up','migrate-status','migrate-auth-up','migrate-ledger-up','migrate-auth-down','migrate-ledger-down','test-integration','test-integration-race')]
     [string]$Task = 'help')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     switch ($Task) {
-        help { 'build up down restart ps logs test test-race cover lint fmt vet tidy migrate-up migrate-status migrate-auth-up migrate-ledger-up migrate-auth-down migrate-ledger-down test-integration test-integration-race'; return }
+        { $_ -in 'proto','proto-lint','proto-check' } { docker compose -f tools/proto/compose.yml run --rm --build generator $Task }
+        help { 'proto proto-lint proto-check build up down restart ps logs test test-race cover lint fmt vet tidy migrate-up migrate-status migrate-auth-up migrate-ledger-up migrate-auth-down migrate-ledger-down test-integration test-integration-race'; return }
         test-integration { go run ./tests/integration/cmd/check }
         test-integration-race { go run ./tests/integration/cmd/check -race }
         { $_ -in 'migrate-up','migrate-status' } {

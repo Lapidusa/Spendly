@@ -4,6 +4,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY internal/ internal/
 COPY pkg/ pkg/
+COPY gen/ gen/
 COPY services/auth/ services/auth/
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/auth ./services/auth/cmd/auth
 

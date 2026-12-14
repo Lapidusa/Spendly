@@ -1,0 +1,4 @@
+version: v2
+lint:
+  use: [STANDARD]
+  except: [PACKAGE_DIRECTORY_MATCH] # Paths follow the project's auth/v1 and ledger/v1 layout.
