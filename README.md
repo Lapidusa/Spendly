@@ -2,7 +2,7 @@
 
 Учебный проект магистратуры МФТИ по Go. Spendly предназначен для учёта личных доходов и расходов, контроля месячных бюджетов и аналитики, в том числе из Google Таблиц.
 
-**Этап 5.** Gateway принимает регистрацию и вход через Auth, локально проверяет JWT и вызывает Ledger по gRPC. Через HTTP можно устанавливать месячные лимиты, создавать расходы и доходы, запрашивать бюджеты и страницы операций. Работают `GET /ping`, `GET /ready` и `GET /api/auth/me`. Методы отчёта, импорта и экспорта пока возвращают gRPC `Unimplemented`.
+**Этап 7.** Gateway принимает регистрацию и вход через Auth, локально проверяет JWT и вызывает Ledger по gRPC. Через HTTP можно устанавливать месячные лимиты, создавать расходы и доходы, запрашивать бюджеты и страницы операций. Работают `GET /ping`, `GET /ready` и `GET /api/auth/me`. Защищённый `GET /api/reports/summary` возвращает сводку за период. Ledger кеширует её в Redis по владельцу, периоду и версии данных. Импорт и экспорт CSV пока возвращают gRPC `Unimplemented`.
 
 ```mermaid
 flowchart LR
@@ -11,7 +11,7 @@ flowchart LR
     Gateway -->|gRPC| Ledger
     Auth -->|pgxpool| A[("spendly_auth")]
     Ledger -->|pgxpool| L[("spendly_ledger")]
-    Ledger -. "план · кеш" .-> Redis
+    Ledger -->|"Cache Aside"| Redis
     subgraph PostgreSQL
       A
       L
@@ -20,7 +20,7 @@ flowchart LR
 
 ## Стек и окружение
 
-Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 5 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
+Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5, go-redis/v9 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 7 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
 
 ## Первый запуск в PowerShell
 
@@ -49,7 +49,7 @@ docker compose exec -T auth /auth healthcheck
 docker compose exec -T ledger /ledger healthcheck
 ```
 
-`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` вызывает Register и Login с пустыми полями и ожидает `InvalidArgument`, проверяет `Unauthenticated` без владельца на всех четырёх финансовых RPC и `Unimplemented` у GetSummary. Она проверяет структурированные причины ошибок без записи данных. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
+`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` вызывает Register и Login с пустыми полями и ожидает `InvalidArgument`, проверяет `Unauthenticated` без владельца на пяти методах Ledger, включая `GetSummary`. Она проверяет структурированные причины ошибок без записи данных. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
 
 ## Регистрация, вход и проверка JWT
 
@@ -188,6 +188,183 @@ Invoke-SpendlyCurl transactions ($extra.Replace('2026-12-10','2027-01-01'))
 {"error":{"code":"BUDGET_EXCEEDED","message":"Превышен лимит бюджета","details":{"limit_minor":100000,"spent_minor":100000,"remaining_minor":0,"requested_minor":1},"request_id":"9a74f91c-e594-4d37-bc15-e42e674a8854"}}
 ```
 
+## Сводный отчёт по расходам и бюджетам
+
+`GET /api/reports/summary` читает данные владельца из проверенного JWT. Передайте ровно по одному `from` и `to` в формате YYYY-MM-DD. Обе границы входят в период. Можно указать один день или весь диапазон от 0001-01-01 до 9999-12-31. День 0001-01-01 допустим как явно заданная граница отчёта. Для записи операции нулевая дата по-прежнему недопустима. Тело запроса, дополнительные параметры и обратный диапазон запрещены.
+
+### Запрос через PowerShell
+
+Сначала выполните вход из раздела «Регистрация, вход и проверка JWT». Оба примера используют переменную `$login` с результатом входа. На пустом счёте суммы равны нулю, `budget` равен `null`, массивы пусты.
+
+```powershell
+$url = 'http://127.0.0.1:8080/api/reports/summary?from=2026-12-15&to=2027-01-10'
+$headers = @{ Authorization = "Bearer $($login.access_token)" }
+$report = Invoke-RestMethod -Method Get -Uri $url -Headers $headers
+$report | ConvertTo-Json -Depth 10
+```
+
+### Запрос через cURL в PowerShell 7
+
+```powershell
+$url = 'http://127.0.0.1:8080/api/reports/summary?from=2026-12-15&to=2027-01-10'
+"Authorization: Bearer $($login.access_token)" | curl.exe -fsS -H '@-' "$url"
+```
+
+### Как читать отчёт
+
+- Деньги указаны в целых копейках. `income_minor` — доходы, `expense_minor` — расходы периода, `balance_minor` — доходы минус расходы. В строках категорий и месяцев `spent_minor` содержит все расходы, включая расходы без лимита.
+- Сначала Ledger объединяет расходы и лимит каждой категории за каждый календарный месяц. В `budget_minor` каждый лимит попадает один раз. В `remaining_minor` из лимитов вычитаются только расходы тех пар, где лимит установлен. Доход не восстанавливает бюджет. `budget: null` означает отсутствие лимита. У исчерпанного бюджета есть объект с `remaining_minor: 0`.
+- **Неполный месяц.** Даже один день пересечения даёт полный месячный лимит. Из него вычитаются расходы только за выбранные даты. Поэтому остаток отчёта может отличаться от суммы, которую система разрешит потратить до конца месяца. Например, с 15 декабря по 10 января у «Продуктов» остаток 40 000 копеек. За весь декабрь расход составил 70 000, остаток — 30 000. Покупка за 14 декабря в первый интервал не вошла, а в январе лимита на продукты нет.
+- `budget_usage_basis_points` — покрытые расходы, делённые на сумму лимитов, а `expense_share_basis_points` — все расходы категории, делённые на все расходы периода. Обе величины умножаются на 10 000 с отбрасыванием дробной части. 10 000 означает 100 %, 3 750 означает 37,50 %. При нулевых расходах доли категорий равны нулю. Из-за усечения сумма долей иногда меньше 10 000.
+- `categories` включает категории с расходами или бюджетом, в том числе с неиспользованным лимитом. Категории только с доходами входят в общие и месячные итоги. Порядок категорий — по убыванию расходов, затем по каноническому имени и UUID. `months` показывает по возрастанию только месяцы с операциями или бюджетом, как во всём отчёте, так и внутри категории.
+
+### Пример ответа HTTP 200
+
+Пример получен в изолированном тесте. Из 125 000 копеек расходов только 75 000 относятся к категориям и месяцам с лимитом. При лимитах на 200 000 использование равно 37,50 %. Сценарий `TestSummaryFlow` в `tests/integration/summary_test.go` воспроизводит эти суммы через защищённые методы.
+
+<details>
+<summary>Полный JSON за 15 декабря 2026 года — 10 января 2027 года</summary>
+
+```json
+{
+  "from": "2026-12-15",
+  "to": "2027-01-10",
+  "income_minor": 230000,
+  "expense_minor": 125000,
+  "balance_minor": 105000,
+  "budget": {"budget_minor":200000,"remaining_minor":125000,"budget_usage_basis_points":3750},
+  "categories": [
+    {
+      "category_id": "0061a480-290f-4168-b388-6f796ae3ac16",
+      "category_name": "Продукты",
+      "income_minor": 0,
+      "spent_minor": 100000,
+      "expense_share_basis_points": 8000,
+      "budget": {"budget_minor":100000,"remaining_minor":40000,"budget_usage_basis_points":6000},
+      "months": [
+        {"month":"2026-12","income_minor":0,"spent_minor":60000,"balance_minor":-60000,"budget":{"budget_minor":100000,"remaining_minor":40000,"budget_usage_basis_points":6000}},
+        {"month":"2027-01","income_minor":0,"spent_minor":40000,"balance_minor":-40000,"budget":null}
+      ]
+    },
+    {
+      "category_id": "005b86c5-7150-43f5-94d2-35ad1d7a1aee",
+      "category_name": "Транспорт",
+      "income_minor": 0,
+      "spent_minor": 15000,
+      "expense_share_basis_points": 1200,
+      "budget": {"budget_minor":80000,"remaining_minor":65000,"budget_usage_basis_points":1875},
+      "months": [
+        {"month":"2026-12","income_minor":0,"spent_minor":0,"balance_minor":0,"budget":{"budget_minor":50000,"remaining_minor":50000,"budget_usage_basis_points":0}},
+        {"month":"2027-01","income_minor":0,"spent_minor":15000,"balance_minor":-15000,"budget":{"budget_minor":30000,"remaining_minor":15000,"budget_usage_basis_points":5000}}
+      ]
+    },
+    {
+      "category_id": "08f007f1-a91f-453e-b00d-367c05cc78b1",
+      "category_name": "Кафе",
+      "income_minor": 0,
+      "spent_minor": 10000,
+      "expense_share_basis_points": 800,
+      "budget": null,
+      "months": [
+        {"month":"2026-12","income_minor":0,"spent_minor":10000,"balance_minor":-10000,"budget":null}
+      ]
+    },
+    {
+      "category_id": "ff42154a-c50d-413e-b6a6-03a7f3217351",
+      "category_name": "Книги",
+      "income_minor": 0,
+      "spent_minor": 0,
+      "expense_share_basis_points": 0,
+      "budget": {"budget_minor":20000,"remaining_minor":20000,"budget_usage_basis_points":0},
+      "months": [
+        {"month":"2027-01","income_minor":0,"spent_minor":0,"balance_minor":0,"budget":{"budget_minor":20000,"remaining_minor":20000,"budget_usage_basis_points":0}}
+      ]
+    }
+  ],
+  "months": [
+    {"month":"2026-12","income_minor":30000,"spent_minor":70000,"balance_minor":-40000,"budget":{"budget_minor":150000,"remaining_minor":90000,"budget_usage_basis_points":4000}},
+    {"month":"2027-01","income_minor":200000,"spent_minor":55000,"balance_minor":145000,"budget":{"budget_minor":50000,"remaining_minor":35000,"budget_usage_basis_points":3000}}
+  ]
+}
+```
+
+</details>
+
+### Ошибки и ограничения
+
+Ответы с ошибками сохраняют конверт `error` и `request_id`. Неверный диапазон или параметры дают 400 `VALIDATION_ERROR`, выход за int64 — 400 `OUT_OF_RANGE`. Без действующего токена возвращается 401, при неподдерживаемом методе — 405, при внутренней ошибке — 500. Временная недоступность службы даёт 503, истечение срока вызова — 504.
+
+При полном расчёте Ledger.GetSummary получает агрегаты и версию владельца одним SQL-запросом. Версия остаётся внутри Ledger. Только для этого вызова Gateway запрашивает gzip и допускает до 8 МиБ после распаковки. На передаваемое сообщение по-прежнему действует ограничение 1 МиБ. Превышение любого лимита даёт 503 `OVERLOADED` без частичного отчёта. Остальные методы сохраняют прежние настройки.
+
+## Кеш сводных отчётов в Redis
+
+Ledger проверяет версию данных владельца в PostgreSQL перед каждым поиском в Redis. При `HIT` выполняется один лёгкий SELECT версии, без запроса агрегации. При `MISS` второй запрос читает суммы и фактическую версию одним снимком. Ledger записывает готовый отчёт под версией этого снимка одной командой SET с TTL.
+
+Ключ по умолчанию — `spendly:summary:v1:<user_uuid>:<data_version>:<from>:<to>`. Маркер `v1` обозначает формат значения, обе даты имеют вид YYYY-MM-DD. Новый доход, расход, создание или изменение бюджета увеличивают версию в той же транзакции. После COMMIT следующий запрос любого периода этого владельца использует новую версию. Чтение, совпавшее по времени с записью, может увидеть согласованный снимок до или после неё. Поздняя запись старого отчёта сохраняет старый ключ. Другие владельцы не затронуты. Повтор того же лимита, повтор с тем же ключом идемпотентности, отказ и откат не меняют версию. Старые ключи истекают сами. Чтение не продлевает TTL.
+
+| Параметр Ledger | По умолчанию и назначение |
+| --- | --- |
+| `REPORT_CACHE_ENABLED` | `true`. При `false` Ledger сразу запрашивает полный снимок без Redis и предварительного SELECT |
+| `REDIS_ADDR`, `REDIS_DB`, `REDIS_PASSWORD` | `redis:6379`, база `0`, пароль из локального .env. Внутренний порт не публикуется |
+| `REPORT_CACHE_NAMESPACE` | `spendly`. Для независимых БД с общим Redis задайте разные имена из 1–64 латинских букв, цифр, дефисов или подчёркиваний |
+| `REPORT_CACHE_TTL` | `5m` (5 минут), длительность Go с единицами времени, например `30s`. Минимум 1 мс |
+| `REPORT_CACHE_MAX_BYTES` | `524288` байт (512 КиБ), допустимо 1–524288. Более крупный отчёт возвращается без кеширования в пределах ограничений gRPC |
+
+Одна попытка обращения к Redis занимает до 150 мс в пределах общего срока RPC. Таймауты подключения, чтения, записи и ожидания пула составляют 60, 75, 75 и 30 мс соответственно. При недоступности Redis запуск и готовность служб сохраняются. Ledger читает отчёт из PostgreSQL с меткой `BYPASS`. Если недоступен PostgreSQL, прогретый кеш не заменяет проверку версии. После обнаружения отказа `/ready` и запрос отчёта возвращают 503. Проверка полного стека по-прежнему требует исправного Redis и проверяет его пароль.
+
+### Демонстрация MISS → HIT → запись → MISS → HIT
+
+Выполните оба блока из корня проекта в одном окне PowerShell 7 при работающем Compose. Используются стандартные настройки, JSON-журнал уровня INFO и cURL с поддержкой `%header`. Каждый запуск создаёт нового демонстрационного пользователя и два расхода в локальной БД. Для проверки на одноразовых данных используйте тестовый стенд. Токен остаётся в переменной, cURL читает заголовок через стандартный ввод.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api'
+$loginBody = @{
+    email = "demo-$([guid]::NewGuid())@example.test"
+    password = "Demo!9$([guid]::NewGuid().ToString('N'))"
+} | ConvertTo-Json -Compress
+$authPost = @{ Method='Post'; ContentType='application/json'; Body=$loginBody }
+$null = Invoke-RestMethod @authPost -Uri "$api/auth/register"
+$login = Invoke-RestMethod @authPost -Uri "$api/auth/login"
+$headers = @{ Authorization = "Bearer $($login.access_token)" }
+$url = "$api/reports/summary?from=2026-12-01&to=2026-12-31"
+
+$reads = foreach ($amount in 10000, 2500) {
+    $tx = @{ category_name='Books'; amount_minor=$amount; kind='expense'
+             occurred_on='2026-12-15' } | ConvertTo-Json -Compress
+    $null = Invoke-RestMethod -Method Post -Uri "$api/transactions" -Headers $headers -ContentType 'application/json' -Body $tx
+
+    $r = Invoke-RestMethod -Uri $url -Headers $headers -ResponseHeadersVariable rh
+    [pscustomobject]@{ client='PowerShell'; expense=$r.expense_minor; id=@($rh['X-Request-ID'])[0] }
+
+    $lines = "Authorization: $($headers.Authorization)" |
+        curl.exe -fsS -H '@-' -w '\n%header{x-request-id}' "$url"
+    if ($LASTEXITCODE) { throw 'cURL failed' }
+    $r = ($lines[0..($lines.Count-2)] -join '') | ConvertFrom-Json
+    [pscustomobject]@{ client='cURL'; expense=$r.expense_minor; id=$lines[-1] }
+}
+$reads | Format-Table
+```
+
+Команда ниже отбирает строки Ledger по четырём значениям заголовка `X-Request-ID`. Поле `id` первого блока совпадает с `request_id` в журнале.
+
+```powershell
+docker compose logs --no-log-prefix --no-color --since 5m ledger |
+    Where-Object { $_ -match '"msg":"report cache"' } |
+    ConvertFrom-Json |
+    Where-Object { $_.request_id -in $reads.id } |
+    Select-Object request_id,cache_status,cache_reason,cache_store,aggregate_sql,duration_ms |
+    Format-Table
+```
+
+| После записи | Чтение | Расходы, коп. | cache_status | aggregate_sql |
+| --- | --- | ---: | --- | --- |
+| 10 000 | PowerShell | 10 000 | MISS | true |
+| Без изменений | cURL | 10 000 | HIT | false |
+| Ещё 2 500 | PowerShell | 12 500 | MISS | true |
+| Без изменений | cURL | 12 500 | HIT | false |
+
+В журнале `cache_reason` различает `absent` (нет ключа), `found`, `invalid`, `oversized_value`, `unavailable`, `disabled`, `version_error` и отмену. В поле `cache_store` видны успешная запись (`ok`), пропуск (`skipped`), превышение лимита (`too_large`) или ошибка SET (`error`). Ошибка записи в кеш не отменяет готовый отчёт. `duration_ms` измеряет один вызов сценария чтения.
+
 ## PostgreSQL и миграции
 
 Compose запускает два одноразовых задания Goose. Каждое ожидает готовности PostgreSQL, подключается к своей БД и применяет встроенные SQL-файлы. Соответствующее приложение стартует после успешного задания. Рабочие роли имеют доступ к своим таблицам и используют отдельные пулы. История Goose находится в закрытой схеме spendly_meta каждой базы. Изменения кода и встроенных миграций требуют пересборки образов.
@@ -261,16 +438,18 @@ lint выполняет go vet. В командах со скриптом выб
 
 В локальной сети Compose Gateway подключается к Auth и Ledger по plaintext gRPC. Имена и порты берутся из `AUTH_GRPC_ADDR` и `LEDGER_GRPC_ADDR`. Обычные вызовы ограничены `GRPC_REQUEST_TIMEOUT`, CSV-потоки — `GRPC_STREAM_TIMEOUT`. Auth и Ledger проверяют доступность нужных таблиц и столбцов запросом `LIMIT 0` с интервалом `GRPC_HEALTH_INTERVAL` и таймаутом `GRPC_HEALTH_TIMEOUT`. При известном отказе запросы к хранилищу получают 503 `SERVICE_UNAVAILABLE` до успешной проверки. Если срок вызова уже истёк, Gateway возвращает 504 `DEADLINE_EXCEEDED`. Вне доверенной сети потребуются TLS и аутентификация межсервисного клиента.
 
-### Интеграционные тесты на PostgreSQL 17
+### Интеграционные тесты на PostgreSQL 17 и Redis 7
 
 ```powershell
 .\scripts\dev.ps1 test-integration
 .\scripts\dev.ps1 test-integration-race
 ```
 
-Аналоги в Make — `make test-integration` и `make test-integration-race`. Для миграций доступны одноимённые цели Make. Тестовый сценарий через Go и Docker создаёт отдельный Compose-проект со случайным именем, собственными паролями и томом. Проверяет Up/Down/Up, репозитории и границы пользователей, повторяет конкурентные тесты, записывает синтетический набор, проверяет все девять RPC на собранных бинарниках, проходит регистрацию, конкурентный повтор, вход и /me для двух пользователей, проверяет прежний JWT после перезапуска Auth и Gateway, останавливает по очереди тестовые Auth, Ledger и PostgreSQL, дожидается восстановления readiness и сравнивает полные строки после запуска базы. В конце очищает ресурсы своего запуска. Основное окружение может продолжать работу.
+Аналоги в Make — `make test-integration` и `make test-integration-race`. Для миграций доступны одноимённые цели Make. Тестовый сценарий через Go и Docker создаёт отдельный Compose-проект со случайным именем, собственными паролями и томами. Проверяет Up/Down/Up, репозитории и границы пользователей, повторяет конкурентные тесты, записывает синтетический набор, проверяет все девять RPC на собранных бинарниках, проходит регистрацию, конкурентный повтор, вход и /me для двух пользователей, проверяет прежний JWT после перезапуска Auth и Gateway, останавливает по очереди тестовые Auth, Ledger и PostgreSQL, дожидается восстановления readiness и сравнивает полные строки после запуска базы. В конце очищает ресурсы своего запуска. Основное окружение может продолжать работу.
 
-Два тестовых Gateway подключены к разным процессам Ledger с общей тестовой БД. Для пяти гонок выполняются по три пары одновременных запросов. Проверяются ответы, записи, суммы, версии и соответствие каждого HTTP request ID журналу нужного Ledger. Сценарий также проверяет откат при ошибке версии, отмену ожидания блокировки и повтор с исходным ключом после перезапуска БД. Дополнительно проверяются 4000 бюджетов в одном месяце, устаревшие страницы, /ready при блокировке таблицы, HTTP при недоступности PostgreSQL и отсутствие тестовых email в журналах. Режим `test-integration-race` собирает и тесты, и службы с детектором гонок.
+Два тестовых Gateway подключены к разным процессам Ledger с общей тестовой БД и Redis. Для пяти гонок выполняются по три пары одновременных запросов. Проверяются ответы, записи, суммы, версии и соответствие каждого HTTP request ID журналу нужного Ledger. Сценарий также проверяет откат при ошибке версии, отмену ожидания блокировки и повтор с исходным ключом после перезапуска БД. Дополнительно проверяются 4000 бюджетов в одном месяце, устаревшие страницы, /ready при блокировке таблицы, HTTP при недоступности PostgreSQL и отсутствие тестовых email в журналах. Для отчёта выполняются TestSummarySnapshot, TestSummaryPostgresOverflow, TestSummaryFlow, TestSummaryEdges и TestLargeSummary. Они проверяют параллельную запись, выход за диапазон сумм, точные итоги за два месяца, изоляцию владельцев, граничные даты, 101 покупку в один день и 4 000 категорий через gRPC и HTTP. Режим `test-integration-race` собирает и тесты, и службы с детектором гонок.
+
+В обоих прогонах TestRedisSummaryTTL измеряет PTTL и проверяет истечение, восстановление повреждённого значения и пропуск крупных отчётов. TestCachedSnapshot проверяет чтение во время 60 покупок. TestCacheFlow повторяет контрольный набор и сопоставляет HTTP-запросы с журналами обоих Ledger. Сценарии TestCacheColdStart, TestCacheOffline и TestCacheRestored проверяют работу при недоступности и восстановлении Redis. При остановке PostgreSQL дополнительно проверяется отказ в выдаче прогретого отчёта. В выводе ищите строки `Verified cache`, `PTTL ms` и `cached snapshots`.
 
 ## Структура
 

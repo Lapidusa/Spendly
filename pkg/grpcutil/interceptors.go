@@ -14,6 +14,10 @@ import (
 
 const MaxMessageBytes = 1 << 20
 
+// MaxSummaryBytes caps only the decoded GetSummary response. The server
+// still enforces MaxMessageBytes on every transmitted message.
+const MaxSummaryBytes = 8 << 20
+
 type Policy struct {
 	UnaryTimeout, StreamTimeout time.Duration
 	Log                         *slog.Logger

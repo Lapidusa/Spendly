@@ -135,6 +135,13 @@ services:
       DB_NAME: ${LEDGER_DB_NAME:-spendly_ledger}
       DB_USER: ${LEDGER_DB_USER:-spendly_ledger_app}
       DB_PASSWORD: ${LEDGER_DB_PASSWORD:?set LEDGER_DB_PASSWORD}
+      REDIS_ADDR: ${REDIS_ADDR-redis:6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDIS_DB: ${REDIS_DB-0}
+      REPORT_CACHE_ENABLED: ${REPORT_CACHE_ENABLED-true}
+      REPORT_CACHE_NAMESPACE: ${REPORT_CACHE_NAMESPACE-spendly}
+      REPORT_CACHE_TTL: ${REPORT_CACHE_TTL-5m}
+      REPORT_CACHE_MAX_BYTES: ${REPORT_CACHE_MAX_BYTES-524288}
       LEDGER_GRPC_PORT: ${LEDGER_GRPC_PORT:-50052}
     depends_on:
       ledger-migrate: {condition: service_completed_successfully}

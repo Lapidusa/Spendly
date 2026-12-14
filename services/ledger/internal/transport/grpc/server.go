@@ -15,12 +15,13 @@ import (
 
 type Server struct {
 	pb.UnimplementedLedgerServiceServer
-	ledger *usecase.Ledger
-	ready  func() bool
+	ledger  *usecase.Ledger
+	reports *usecase.Reports
+	ready   func() bool
 }
 
-func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger, ready func() bool) {
-	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger, ready: ready})
+func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger, reports *usecase.Reports, ready func() bool) {
+	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger, reports: reports, ready: ready})
 }
 func MapError(err error) error {
 	var exceeded *domain.BudgetExceeded

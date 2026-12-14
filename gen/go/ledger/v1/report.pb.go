@@ -74,14 +74,16 @@ func (x *GetSummaryRequest) GetTo() string {
 }
 
 type GetSummaryResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
-	To            string                 `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
-	IncomeMinor   int64                  `protobuf:"varint,3,opt,name=income_minor,json=incomeMinor,proto3" json:"income_minor,omitempty"`
-	ExpenseMinor  int64                  `protobuf:"varint,4,opt,name=expense_minor,json=expenseMinor,proto3" json:"expense_minor,omitempty"`
-	BalanceMinor  int64                  `protobuf:"varint,5,opt,name=balance_minor,json=balanceMinor,proto3" json:"balance_minor,omitempty"`
-	Budget        *BudgetUsage           `protobuf:"bytes,6,opt,name=budget,proto3" json:"budget,omitempty"` // Present if any covered category-month has a limit.
-	Categories    []*CategorySummary     `protobuf:"bytes,7,rep,name=categories,proto3" json:"categories,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	From         string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	To           string                 `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	IncomeMinor  int64                  `protobuf:"varint,3,opt,name=income_minor,json=incomeMinor,proto3" json:"income_minor,omitempty"`
+	ExpenseMinor int64                  `protobuf:"varint,4,opt,name=expense_minor,json=expenseMinor,proto3" json:"expense_minor,omitempty"`
+	BalanceMinor int64                  `protobuf:"varint,5,opt,name=balance_minor,json=balanceMinor,proto3" json:"balance_minor,omitempty"`
+	Budget       *BudgetUsage           `protobuf:"bytes,6,opt,name=budget,proto3" json:"budget,omitempty"` // Present if any covered category-month has a limit.
+	Categories   []*CategorySummary     `protobuf:"bytes,7,rep,name=categories,proto3" json:"categories,omitempty"`
+	// All active months, including income-only months outside the spending breakdown.
+	Months        []*MonthSummary `protobuf:"bytes,8,rep,name=months,proto3" json:"months,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -161,6 +163,13 @@ func (x *GetSummaryResponse) GetBudget() *BudgetUsage {
 func (x *GetSummaryResponse) GetCategories() []*CategorySummary {
 	if x != nil {
 		return x.Categories
+	}
+	return nil
+}
+
+func (x *GetSummaryResponse) GetMonths() []*MonthSummary {
+	if x != nil {
+		return x.Months
 	}
 	return nil
 }
@@ -322,6 +331,8 @@ type MonthSummary struct {
 	Month         string                 `protobuf:"bytes,1,opt,name=month,proto3" json:"month,omitempty"`
 	SpentMinor    int64                  `protobuf:"varint,2,opt,name=spent_minor,json=spentMinor,proto3" json:"spent_minor,omitempty"`
 	Budget        *BudgetUsage           `protobuf:"bytes,3,opt,name=budget,proto3" json:"budget,omitempty"` // Absent if there is no budget in this month.
+	IncomeMinor   int64                  `protobuf:"varint,4,opt,name=income_minor,json=incomeMinor,proto3" json:"income_minor,omitempty"`
+	BalanceMinor  int64                  `protobuf:"varint,5,opt,name=balance_minor,json=balanceMinor,proto3" json:"balance_minor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -377,6 +388,20 @@ func (x *MonthSummary) GetBudget() *BudgetUsage {
 	return nil
 }
 
+func (x *MonthSummary) GetIncomeMinor() int64 {
+	if x != nil {
+		return x.IncomeMinor
+	}
+	return 0
+}
+
+func (x *MonthSummary) GetBalanceMinor() int64 {
+	if x != nil {
+		return x.BalanceMinor
+	}
+	return 0
+}
+
 var File_ledger_v1_report_proto protoreflect.FileDescriptor
 
 const file_ledger_v1_report_proto_rawDesc = "" +
@@ -384,7 +409,7 @@ const file_ledger_v1_report_proto_rawDesc = "" +
 	"\x16ledger/v1/report.proto\x12\x11spendly.ledger.v1\"7\n" +
 	"\x11GetSummaryRequest\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
-	"\x02to\x18\x02 \x01(\tR\x02to\"\xa1\x02\n" +
+	"\x02to\x18\x02 \x01(\tR\x02to\"\xda\x02\n" +
 	"\x12GetSummaryResponse\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12!\n" +
@@ -394,7 +419,8 @@ const file_ledger_v1_report_proto_rawDesc = "" +
 	"\x06budget\x18\x06 \x01(\v2\x1e.spendly.ledger.v1.BudgetUsageR\x06budget\x12B\n" +
 	"\n" +
 	"categories\x18\a \x03(\v2\".spendly.ledger.v1.CategorySummaryR\n" +
-	"categories\"\x94\x01\n" +
+	"categories\x127\n" +
+	"\x06months\x18\b \x03(\v2\x1f.spendly.ledger.v1.MonthSummaryR\x06months\"\x94\x01\n" +
 	"\vBudgetUsage\x12!\n" +
 	"\fbudget_minor\x18\x01 \x01(\x03R\vbudgetMinor\x12'\n" +
 	"\x0fremaining_minor\x18\x02 \x01(\x03R\x0eremainingMinor\x129\n" +
@@ -408,12 +434,14 @@ const file_ledger_v1_report_proto_rawDesc = "" +
 	"spentMinor\x126\n" +
 	"\x06budget\x18\x05 \x01(\v2\x1e.spendly.ledger.v1.BudgetUsageR\x06budget\x12;\n" +
 	"\x1aexpense_share_basis_points\x18\x06 \x01(\x03R\x17expenseShareBasisPoints\x127\n" +
-	"\x06months\x18\a \x03(\v2\x1f.spendly.ledger.v1.MonthSummaryR\x06months\"}\n" +
+	"\x06months\x18\a \x03(\v2\x1f.spendly.ledger.v1.MonthSummaryR\x06months\"\xc5\x01\n" +
 	"\fMonthSummary\x12\x14\n" +
 	"\x05month\x18\x01 \x01(\tR\x05month\x12\x1f\n" +
 	"\vspent_minor\x18\x02 \x01(\x03R\n" +
 	"spentMinor\x126\n" +
-	"\x06budget\x18\x03 \x01(\v2\x1e.spendly.ledger.v1.BudgetUsageR\x06budgetB7Z5github.com/Lapidusa/Spendly/gen/go/ledger/v1;ledgerv1b\x06proto3"
+	"\x06budget\x18\x03 \x01(\v2\x1e.spendly.ledger.v1.BudgetUsageR\x06budget\x12!\n" +
+	"\fincome_minor\x18\x04 \x01(\x03R\vincomeMinor\x12#\n" +
+	"\rbalance_minor\x18\x05 \x01(\x03R\fbalanceMinorB7Z5github.com/Lapidusa/Spendly/gen/go/ledger/v1;ledgerv1b\x06proto3"
 
 var (
 	file_ledger_v1_report_proto_rawDescOnce sync.Once
@@ -438,14 +466,15 @@ var file_ledger_v1_report_proto_goTypes = []any{
 var file_ledger_v1_report_proto_depIdxs = []int32{
 	2, // 0: spendly.ledger.v1.GetSummaryResponse.budget:type_name -> spendly.ledger.v1.BudgetUsage
 	3, // 1: spendly.ledger.v1.GetSummaryResponse.categories:type_name -> spendly.ledger.v1.CategorySummary
-	2, // 2: spendly.ledger.v1.CategorySummary.budget:type_name -> spendly.ledger.v1.BudgetUsage
-	4, // 3: spendly.ledger.v1.CategorySummary.months:type_name -> spendly.ledger.v1.MonthSummary
-	2, // 4: spendly.ledger.v1.MonthSummary.budget:type_name -> spendly.ledger.v1.BudgetUsage
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	4, // 2: spendly.ledger.v1.GetSummaryResponse.months:type_name -> spendly.ledger.v1.MonthSummary
+	2, // 3: spendly.ledger.v1.CategorySummary.budget:type_name -> spendly.ledger.v1.BudgetUsage
+	4, // 4: spendly.ledger.v1.CategorySummary.months:type_name -> spendly.ledger.v1.MonthSummary
+	2, // 5: spendly.ledger.v1.MonthSummary.budget:type_name -> spendly.ledger.v1.BudgetUsage
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_ledger_v1_report_proto_init() }

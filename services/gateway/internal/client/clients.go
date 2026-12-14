@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/encoding/gzip"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 )
@@ -43,6 +44,13 @@ func New(cfg config.Config, log *slog.Logger) (*Clients, error) {
 		return nil, err
 	}
 	return &Clients{authv1.NewAuthServiceClient(a), ledgerClient{ledgerv1.NewLedgerServiceClient(l), cfg.RequestTimeout}, a, l}, nil
+}
+
+// Keep an entire report on one RPC and one database snapshot. Only this
+// method accepts a larger decoded response. The compressed wire limit stays 1 MiB.
+func (c ledgerClient) GetSummary(ctx context.Context, req *ledgerv1.GetSummaryRequest, opts ...grpc.CallOption) (*ledgerv1.GetSummaryResponse, error) {
+	opts = append(opts, grpc.UseCompressor(gzip.Name), grpc.MaxCallRecvMsgSize(grpcutil.MaxSummaryBytes))
+	return c.LedgerServiceClient.GetSummary(ctx, req, opts...)
 }
 
 func (c *Clients) Close() error { return errors.Join(c.authConn.Close(), c.ledgerConn.Close()) }
@@ -91,8 +99,8 @@ func (c *Clients) CheckContracts(ctx context.Context) error {
 		return fmt.Errorf("unexpected ListBudgets result: %s", status.Code(err))
 	}
 	_, err = c.Ledger.GetSummary(ctx, &ledgerv1.GetSummaryRequest{})
-	if !matches(err, codes.Unimplemented, "NOT_IMPLEMENTED") {
-		return fmt.Errorf("unexpected Ledger result: %s", status.Code(err))
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected GetSummary result: %s", status.Code(err))
 	}
 	return nil
 }

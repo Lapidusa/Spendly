@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -34,7 +35,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		schema.Register = func(reg grpc.ServiceRegistrar, db *pgxpool.Pool, ready func() bool) {
+		schema.Register = func(reg grpc.ServiceRegistrar, db *pgxpool.Pool, ready func() bool, _ *slog.Logger) {
 			transportgrpc.Bind(reg, usecase.New(postgres.NewUsers(db), passwords, signer), ready)
 		}
 	}

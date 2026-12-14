@@ -68,10 +68,31 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := scenario("TestApplicationContracts"); err != nil {
 		return err
 	}
+	// Both Ledger processes were started while Redis was stopped.
+	for _, step := range []struct{ action, test string }{
+		{"", "TestCacheColdStart"}, {"up", "TestCacheWarm"}, {"stop", "TestCacheOffline"}, {"up", "TestCacheRestored"},
+	} {
+		switch step.action {
+		case "up":
+			if err := run("up", "-d", "--wait", "--wait-timeout", "40", "redis"); err != nil {
+				return err
+			}
+		case "stop":
+			if err := run("stop", "redis"); err != nil {
+				return err
+			}
+		}
+		if err := httpStatus("ready", "200"); err != nil {
+			return err
+		}
+		if err := scenario(step.test); err != nil {
+			return err
+		}
+	}
 	if err := scenario("TestAuthFlow"); err != nil {
 		return err
 	}
-	for _, name := range []string{"TestFinanceFlow", "TestFinanceEdges", "TestLargeBudgetMonth", "TestSchemaReadiness", "TestFinanceRaces"} {
+	for _, name := range []string{"TestFinanceFlow", "TestFinanceEdges", "TestExpenseMonthBounds", "TestFinanceReadback", "TestBudgetWriteDeadline", "TestLargeBudgetMonth", "TestSummaryFlow", "TestCacheFlow", "TestSummaryEdges", "TestLargeSummary", "TestSchemaReadiness", "TestFinanceRaces"} {
 		if err := scenario(name); err != nil {
 			return err
 		}
@@ -128,6 +149,9 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 		}
 		fmt.Println(svc, "outage: /ping 200, /ready 503 -> 200")
 	}
+	if err := scenario("TestCacheBeforeDBStop"); err != nil {
+		return err
+	}
 	if err := run("stop", "postgres"); err != nil {
 		return err
 	}
@@ -140,6 +164,9 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := httpStatus("ping", "200"); err != nil {
 		return err
 	}
+	if err := scenario("TestCacheDBOffline"); err != nil {
+		return err
+	}
 	if err := scenario("TestStorageUnavailable"); err != nil {
 		return err
 	}
@@ -150,6 +177,9 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 		return err
 	}
 	if err := httpStatus("ready", "200"); err != nil {
+		return err
+	}
+	if err := scenario("TestCacheDBRestored"); err != nil {
 		return err
 	}
 	if err := scenario("TestFinanceRestart"); err != nil {

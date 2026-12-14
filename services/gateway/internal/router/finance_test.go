@@ -119,7 +119,7 @@ func TestFinanceHTTP(t *testing.T) {
 		check("POST", route+"?user_id=a", txn, jsonType, token, 400, 0)
 		check("GET", route+"?user_id=a", "", jsonType, token, 400, 0)
 	}
-	for _, v := range []string{"1e3", "1.1", "0", "-1", "9223372036854775808", `"1"`, "null", "{}", "[]", "true"} {
+	for _, v := range []string{"1e3", "1e0", "1.0", "1.1", "0", "-1", "9223372036854775808", `"1"`, "null", "{}", "[]", "true"} {
 		check("POST", "transactions", strings.Replace(txn, "9223372036854775807", v, 1), jsonType, token, 400, 0)
 		check("POST", "budgets", strings.Replace(limit, ":1}", ":"+v+"}", 1), jsonType, token, 400, 0)
 	}
@@ -137,6 +137,8 @@ func TestFinanceHTTP(t *testing.T) {
 	for _, q := range []string{"", "month=2026-13", "month=2026-01&month=2026-02", "month=2026-02&user_id=x"} {
 		check("GET", "budgets?"+q, "", jsonType, token, 400, 0)
 	}
+	check("GET", "budgets?month=0001-01", "", jsonType, token, 200, 1)
+	check("GET", "budgets?month=0000-01", "", jsonType, token, 400, 0)
 	for _, status := range []int{201, 200} {
 		ledger.replay = status == 200
 		body := check("POST", "transactions", txn, jsonType, token, status, 1, key)

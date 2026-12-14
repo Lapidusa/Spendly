@@ -38,7 +38,7 @@ func run(race bool) (err error) {
 	if race {
 		cost = "10"
 	}
-	env := append(os.Environ(), "SPENDLY_TEST_PRIVATE="+private, "SPENDLY_TEST_PUBLIC="+public, "SPENDLY_TEST_PASSWORD="+rand.Text(), "SPENDLY_TEST_COST="+cost, "SPENDLY_TEST_ADMIN="+rand.Text(), "SPENDLY_TEST_AUTH="+rand.Text(), "SPENDLY_TEST_LEDGER="+rand.Text())
+	env := append(os.Environ(), "SPENDLY_TEST_REDIS="+rand.Text(), "SPENDLY_TEST_PRIVATE="+private, "SPENDLY_TEST_PUBLIC="+public, "SPENDLY_TEST_PASSWORD="+rand.Text(), "SPENDLY_TEST_COST="+cost, "SPENDLY_TEST_ADMIN="+rand.Text(), "SPENDLY_TEST_AUTH="+rand.Text(), "SPENDLY_TEST_LEDGER="+rand.Text())
 	command := func(ctx context.Context, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "docker", append(append([]string{}, base...), args...)...)
 		cmd.Env = env
@@ -68,8 +68,11 @@ func run(race bool) (err error) {
 	if err := test("1", "^TestMigrationCycle$", "./tests/integration"); err != nil {
 		return err
 	}
+	if err := command(ctx, "up", "-d", "--wait", "--wait-timeout", "40", "redis").Run(); err != nil {
+		return err
+	}
 	repos := []string{"./services/auth/internal/repository/postgres", "./services/ledger/internal/repository/postgres"}
-	if err := test("1", "Test", append(repos, "./internal/grpcapp", "./services/gateway/internal/client", "./services/gateway/internal/response", "./services/ledger/internal/transport/grpc", "./services/auth/internal/transport/grpc", "./internal/rpcmeta", "./pkg/grpcutil")...); err != nil {
+	if err := test("1", "Test", append(repos, "./services/ledger/internal/repository/rediscache", "./internal/grpcapp", "./services/gateway/internal/client", "./services/gateway/internal/response", "./services/ledger/internal/transport/grpc", "./services/auth/internal/transport/grpc", "./internal/rpcmeta", "./pkg/grpcutil")...); err != nil {
 		return err
 	}
 	if err := test("3", "^TestConcurrent", repos[1]); err != nil {
@@ -108,6 +111,9 @@ func run(race bool) (err error) {
 			return snapshotErr
 		}
 		return nil
+	}
+	if err = command(ctx, "stop", "redis").Run(); err != nil {
+		return err
 	}
 	if err = checkOutages(ctx, command, race, scenario); err != nil {
 		return err
@@ -151,7 +157,7 @@ func run(race bool) (err error) {
 	}
 	for _, setting := range env {
 		key, value, ok := strings.Cut(setting, "=")
-		if ok && (key == "SPENDLY_TEST_ADMIN" || key == "SPENDLY_TEST_AUTH" || key == "SPENDLY_TEST_LEDGER" || key == "SPENDLY_TEST_PRIVATE" || key == "SPENDLY_TEST_PUBLIC" || key == "SPENDLY_TEST_PASSWORD") && value != "" && strings.Contains(serviceLogs.String(), value) {
+		if ok && (key == "SPENDLY_TEST_REDIS" || key == "SPENDLY_TEST_ADMIN" || key == "SPENDLY_TEST_AUTH" || key == "SPENDLY_TEST_LEDGER" || key == "SPENDLY_TEST_PRIVATE" || key == "SPENDLY_TEST_PUBLIC" || key == "SPENDLY_TEST_PASSWORD") && value != "" && strings.Contains(serviceLogs.String(), value) {
 			return errors.New("integration credentials found in service logs")
 		}
 	}
@@ -185,18 +191,16 @@ func verifyDispatch(ctx context.Context, command func(context.Context, ...string
 	if err != nil {
 		return err
 	}
-	lines := strings.Split(strings.TrimSpace(evidence), "\n")
-	for _, line := range lines {
-		ids := strings.Fields(line)
-		if len(ids) < 2 || !strings.Contains(a, ids[0]) || strings.Contains(b, ids[0]) || !strings.Contains(b, ids[1]) || strings.Contains(a, ids[1]) {
-			return errors.New("request IDs do not match separate Ledger processes")
-		}
-		for _, key := range ids[2:] {
-			if strings.Contains(all, key) {
-				return errors.New("idempotency key found in logs")
-			}
-		}
+	if err := checkDispatch(evidence, a, b, all); err != nil {
+		return err
 	}
-	fmt.Printf("Verified dispatch of %d HTTP race pairs via separate ledger and ledger2 logs\n", len(lines))
+	cacheEvidence, err := read("run", "--rm", "--no-deps", "runner", "cat", "/state/cache")
+	if err != nil {
+		return err
+	}
+	if err = checkCache(cacheEvidence, a, b); err != nil {
+		return err
+	}
+	fmt.Printf("Verified dispatch of %d HTTP race pairs via separate ledger and ledger2 logs\n", len(dispatchCases)*dispatchRepeats)
 	return nil
 }

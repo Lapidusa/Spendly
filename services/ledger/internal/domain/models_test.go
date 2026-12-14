@@ -30,3 +30,14 @@ func TestCalendarDay(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFirstExpenseMonth(t *testing.T) {
+	day, err := Date(time.Date(1, 1, 2, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := day.AddDate(0, 0, 1-day.Day())
+	if month, err := Month(first); err != nil || month.Format("2006-01") != "0001-01" {
+		t.Fatal("valid expense has no lockable calendar month")
+	}
+}

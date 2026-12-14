@@ -64,7 +64,7 @@ func budgetDTO(b *pb.Budget) (budget, bool) {
 
 func calendar(value, layout string) bool {
 	day, err := time.Parse(layout, value)
-	return err == nil && day.Year() > 0 && !day.IsZero()
+	return err == nil && day.Year() > 0 && (layout == "2006-01" || !day.IsZero())
 }
 
 func validName(s string) bool { return strings.TrimSpace(s) != "" && !strings.ContainsRune(s, 0) }

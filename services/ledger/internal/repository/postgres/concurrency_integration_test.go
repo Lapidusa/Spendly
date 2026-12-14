@@ -314,3 +314,72 @@ func TestCancelWaitingExpense(t *testing.T) {
 		t.Fatal("invalid version after cancellation")
 	}
 }
+
+// Hold the uncommitted unique entry until PostgreSQL confirms that the
+// competing INSERT is actually waiting. Exercise both outcomes of the holder.
+func TestConcurrentCategoryInsert(t *testing.T) {
+	for _, commit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("commit=%t", commit), func(t *testing.T) {
+			f := setup(t)
+			holder, err := f.pool.Begin(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer holder.Rollback(f.ctx)
+			first, err := NewCategories(holder).GetOrCreate(f.ctx, f.user, " Новая   категория ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waiter, err := f.pool.Begin(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer waiter.Rollback(f.ctx)
+			pid := waiter.Conn().PgConn().PID()
+			type result struct {
+				cat domain.Category
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				c, err := NewCategories(waiter).GetOrCreate(f.ctx, f.user, "  нОВАЯ КАТЕГОРИЯ ")
+				done <- result{c, err}
+			}()
+			tick := time.NewTicker(5 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				var blocked bool
+				if err := f.pool.QueryRow(f.ctx, "SELECT $1::int=ANY(pg_blocking_pids($2::int))", holder.Conn().PgConn().PID(), pid).Scan(&blocked); err != nil {
+					holder.Rollback(f.ctx)
+					<-done
+					t.Fatal(err)
+				}
+				if blocked {
+					break
+				}
+				select {
+				case <-done:
+					t.Fatal("competing insert did not wait")
+				case <-tick.C:
+				}
+			}
+			if commit {
+				err = holder.Commit(f.ctx)
+			} else {
+				err = holder.Rollback(f.ctx)
+			}
+			got := <-done
+			if err != nil || got.err != nil || (first.ID == got.cat.ID) != commit || got.cat.ID == uuid.Nil {
+				t.Fatal("incorrect unique conflict result")
+			}
+			if err := waiter.Commit(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := NewCategories(f.pool).GetByName(f.ctx, f.user, "новая категория")
+			if err != nil || saved.ID != got.cat.ID || saved.Name != got.cat.Name {
+				t.Fatal("different category persisted")
+			}
+			t.Logf("observed INSERT wait, holder committed=%t, category=%s", commit, saved.ID)
+		})
+	}
+}

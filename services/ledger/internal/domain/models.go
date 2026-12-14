@@ -78,8 +78,9 @@ func Date(t time.Time) (time.Time, error) {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC), nil
 }
 func Month(t time.Time) (time.Time, error) {
-	if t.Day() != 1 {
+	// The month of a valid day such as 0001-01-02 starts at Go's zero time.
+	if t.Day() != 1 || t.Year() < 1 || t.Year() > 9999 {
 		return time.Time{}, ErrInvalidDate
 	}
-	return Date(t)
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC), nil
 }

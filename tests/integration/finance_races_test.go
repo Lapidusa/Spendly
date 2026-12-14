@@ -58,7 +58,7 @@ func TestFinanceRaces(t *testing.T) {
 	a := newAccount(t)
 	var evidence strings.Builder
 	var version int64
-	for repeat := range 3 {
+	for repeat := 1; repeat <= 3; repeat++ {
 		for _, mode := range []string{"two-expenses", "replay", "key-conflict", "first-budget", "lower-budget"} {
 			name := fmt.Sprintf("%s-%d", mode, repeat)
 			initial := 100000
@@ -83,7 +83,7 @@ func TestFinanceRaces(t *testing.T) {
 			}
 			pair := compete(t, a, left, right)
 			x, y := pair[0], pair[1]
-			fmt.Fprintln(&evidence, x.RequestID, y.RequestID, left.key, right.key)
+			fmt.Fprintf(&evidence, "%s\t%d\t%s\t%s\t%s\t%s\n", mode, repeat, x.RequestID, y.RequestID, left.key, right.key)
 			if x.Status != 201 && y.Status == 201 && mode != "first-budget" && mode != "lower-budget" {
 				x, y = y, x
 			}
@@ -130,7 +130,7 @@ func TestFinanceRaces(t *testing.T) {
 			if err != nil || gotRows != rows || gotTotal != total || gotLimit != expectedLimit || rows == 1 && savedID != x.ID {
 				t.Fatalf("%s: incorrect final state %d %d %d", name, gotRows, gotTotal, gotLimit)
 			}
-			t.Logf("%s HTTP %d/%d %s limit %d -> %d, rows=%d sum=%d v%d", name, pair[0].Status, pair[1].Status, code, initial, gotLimit, gotRows, gotTotal, version)
+			t.Logf("%s HTTP %d/%d %s limit %d -> %d, rows=%d sum=%d v%d object=%s", name, pair[0].Status, pair[1].Status, code, initial, gotLimit, gotRows, gotTotal, version, x.ID)
 		}
 	}
 	if os.WriteFile("/state/dispatch", []byte(evidence.String()), 0600) != nil {

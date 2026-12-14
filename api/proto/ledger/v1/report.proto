@@ -16,6 +16,8 @@ message GetSummaryResponse {
   int64 balance_minor = 5;
   BudgetUsage budget = 6; // Present if any covered category-month has a limit.
   repeated CategorySummary categories = 7;
+  // All active months, including income-only months outside the spending breakdown.
+  repeated MonthSummary months = 8;
 }
 message BudgetUsage {
   int64 budget_minor = 1;
@@ -35,4 +37,6 @@ message MonthSummary {
   string month = 1;
   int64 spent_minor = 2;
   BudgetUsage budget = 3; // Absent if there is no budget in this month.
+  int64 income_minor = 4;
+  int64 balance_minor = 5;
 }

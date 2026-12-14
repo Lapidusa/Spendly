@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -9,6 +10,7 @@ import (
 	"github.com/Lapidusa/Spendly/internal/grpcapp"
 	"github.com/Lapidusa/Spendly/internal/process"
 	"github.com/Lapidusa/Spendly/services/ledger/internal/repository/postgres"
+	"github.com/Lapidusa/Spendly/services/ledger/internal/repository/rediscache"
 	transportgrpc "github.com/Lapidusa/Spendly/services/ledger/internal/transport/grpc"
 	"github.com/Lapidusa/Spendly/services/ledger/internal/usecase"
 	"github.com/Lapidusa/Spendly/services/ledger/migrations"
@@ -16,9 +18,22 @@ import (
 
 func main() {
 	process.Main(func(ctx context.Context, args []string) error {
+		var cache usecase.SummaryCache
+		if len(args) == 0 {
+			cfg, err := rediscache.LoadConfig()
+			if err != nil {
+				return err
+			}
+			if cfg.Enabled {
+				client := rediscache.New(cfg)
+				defer client.Close()
+				cache = client
+			}
+		}
 		return grpcapp.Run(ctx, "ledger", 50052, args, grpcapp.Schema{
-			Register: func(reg grpc.ServiceRegistrar, pool *pgxpool.Pool, ready func() bool) {
-				transportgrpc.Register(reg, usecase.New(postgres.NewUnitOfWork(pool)), ready)
+			Register: func(reg grpc.ServiceRegistrar, pool *pgxpool.Pool, ready func() bool, log *slog.Logger) {
+				transportgrpc.Register(reg, usecase.New(postgres.NewUnitOfWork(pool)),
+					usecase.NewReportService(postgres.NewReports(pool), postgres.NewVersions(pool), cache, log), ready)
 			},
 			MapError: transportgrpc.MapError,
 			Files:    migrations.Files(),

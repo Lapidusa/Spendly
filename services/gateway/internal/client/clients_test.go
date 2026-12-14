@@ -181,8 +181,19 @@ func setup(t *testing.T, stream time.Duration) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { clients.Close() })
-	if err := clients.Ready(t.Context()); err != nil {
-		t.Fatal(err)
+	// Both servers start asynchronously. Wait for the fixture only, keeping
+	// production deadlines and every assertion after startup unchanged.
+	startup, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	for {
+		if err := clients.Ready(startup); err == nil {
+			break
+		}
+		select {
+		case <-startup.Done():
+			t.Fatal("test gRPC servers did not become ready", startup.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
 	return &fixture{clients, auth, ledger, log, j, stop}
 }

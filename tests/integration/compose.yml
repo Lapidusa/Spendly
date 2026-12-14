@@ -1,4 +1,20 @@
 services:
+  redis:
+    image: redis:7-alpine
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${SPENDLY_TEST_REDIS:?use the integration runner}
+    command: ["sh", "/opt/spendly/start.sh"]
+    volumes:
+      - ../../deployments/redis/start.sh:/opt/spendly/start.sh:ro
+      - cachedata:/data
+    tmpfs: [/tmp]
+    networks: [cache]
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --raw ping)\" = PONG"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
   postgres:
     image: postgres:17-alpine
     environment:
@@ -38,11 +54,14 @@ services:
       GRPC_HEALTH_TIMEOUT: 250ms
   ledger: &ledger
     image: spendly-integration-go:1.27.5
+    networks: [default, cache]
     command: ["/out/ledger"]
     volumes: [bin:/out:ro]
     environment:
       APP_ENV: test
       POSTGRES_HOST: postgres
+      REDIS_PASSWORD: ${SPENDLY_TEST_REDIS:?use the integration runner}
+      REPORT_CACHE_NAMESPACE: spendly-test
       DB_NAME: spendly_ledger_test
       DB_USER: test_ledger
       DB_PASSWORD: ${SPENDLY_TEST_LEDGER:?use the integration runner}
@@ -66,6 +85,7 @@ services:
       <<: *gatewayEnv
       LEDGER_GRPC_ADDR: ledger2:50052
   runner:
+    networks: [default, cache]
     build:
       context: ../..
       dockerfile: tests/integration/Dockerfile
@@ -73,6 +93,8 @@ services:
     environment:
       APP_ENV: test
       POSTGRES_HOST: postgres
+      REDIS_PASSWORD: ${SPENDLY_TEST_REDIS:?use the integration runner}
+      REPORT_CACHE_NAMESPACE: spendly-test
       SPENDLY_TEST_ADMIN: ${SPENDLY_TEST_ADMIN:?use the integration runner}
       SPENDLY_TEST_AUTH: ${SPENDLY_TEST_AUTH:?use the integration runner}
       SPENDLY_TEST_LEDGER: ${SPENDLY_TEST_LEDGER:?use the integration runner}
@@ -92,7 +114,10 @@ services:
       - ../../tests:/src/tests:ro
       - gocache:/root/.cache/go-build
 volumes:
+  cachedata:
   authstate:
   bin:
   pgdata:
   gocache:
+networks:
+  cache: {internal: true}

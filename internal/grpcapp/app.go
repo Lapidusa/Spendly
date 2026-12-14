@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"strconv"
@@ -23,7 +24,7 @@ import (
 )
 
 type Schema struct {
-	Register     func(grpc.ServiceRegistrar, *pgxpool.Pool, func() bool)
+	Register     func(grpc.ServiceRegistrar, *pgxpool.Pool, func() bool, *slog.Logger)
 	MapError     func(error) error
 	Files        fs.FS
 	ReadinessSQL string
@@ -99,7 +100,7 @@ func Run(ctx context.Context, service string, defaultPort int, args []string, sc
 		Probe:  probe, Interval: interval, ProbeTimeout: probeTimeout,
 	}
 	if schema.Register != nil {
-		options.Register = func(reg grpc.ServiceRegistrar) { schema.Register(reg, pool, ready.Load) }
+		options.Register = func(reg grpc.ServiceRegistrar) { schema.Register(reg, pool, ready.Load, log) }
 	}
 	return grpcutil.Serve(ctx, listener, cfg.ShutdownTimeout, log, options)
 }

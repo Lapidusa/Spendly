@@ -39,6 +39,7 @@ func New(log *slog.Logger, ready func(context.Context) error, authClient authv1.
 		protected.Get("/api/transactions", finance.ListTransactions)
 		protected.Post("/api/budgets", finance.UpsertBudget)
 		protected.Get("/api/budgets", finance.ListBudgets)
+		protected.Get("/api/reports/summary", finance.GetSummary)
 	})
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		response.Error(log, w, http.StatusNotFound, "NOT_FOUND", "Маршрут не найден")

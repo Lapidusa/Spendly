@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// TestApplicationContracts exercises Auth validation and Ledger authentication and the three remaining stubs using the real binaries.
+// TestApplicationContracts exercises Auth validation and Ledger authentication and the two remaining stubs using the real binaries.
 func TestApplicationContracts(t *testing.T) {
 	connect := func(addr string) *grpc.ClientConn {
 		conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -61,10 +61,10 @@ func TestApplicationContracts(t *testing.T) {
 		check("UpsertBudget", err, codes.Unauthenticated, "UNAUTHENTICATED")
 		_, err = ledger.ListBudgets(callCtx, &l.ListBudgetsRequest{})
 		check("ListBudgets", err, codes.Unauthenticated, "UNAUTHENTICATED")
+		_, err = ledger.GetSummary(callCtx, &l.GetSummaryRequest{})
+		check("GetSummary", err, codes.Unauthenticated, "UNAUTHENTICATED")
 	}
-	t.Log("4 Ledger RPCs reject missing, invalid, zero and duplicate identities with Unauthenticated")
-	_, err = ledger.GetSummary(ctx, &l.GetSummaryRequest{})
-	stub("GetSummary", err)
+	t.Log("5 Ledger RPCs reject missing, invalid, zero and duplicate identities with Unauthenticated")
 	upload, err := ledger.ImportTransactions(ctx)
 	if err != nil {
 		t.Fatal(err)
