@@ -54,6 +54,7 @@ type Filter struct {
 	CategoryID *uuid.UUID
 	After      *Cursor
 	Limit      int
+	LookAhead  bool // Ask for one extra row to decide whether another page exists.
 }
 type BudgetScope struct {
 	UserID, CategoryID uuid.UUID
@@ -62,7 +63,7 @@ type BudgetScope struct {
 
 func CategoryName(raw string) (display, key string, err error) {
 	display = norm.NFC.String(strings.Join(strings.Fields(raw), " "))
-	if display == "" || !utf8.ValidString(display) || utf8.RuneCountInString(display) > 100 {
+	if display == "" || strings.ContainsRune(display, 0) || !utf8.ValidString(display) || utf8.RuneCountInString(display) > 100 {
 		return "", "", ErrInvalidCategory
 	}
 	return display, norm.NFC.String(cases.Fold().String(display)), nil

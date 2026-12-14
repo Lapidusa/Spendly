@@ -7,16 +7,18 @@ import (
 	a "github.com/Lapidusa/Spendly/gen/go/auth/v1"
 	l "github.com/Lapidusa/Spendly/gen/go/ledger/v1"
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
+	"github.com/google/uuid"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"testing"
 	"time"
 )
 
-// TestApplicationContracts exercises Auth validation and all seven Ledger stubs using the real binaries.
+// TestApplicationContracts exercises Auth validation and Ledger authentication and the three remaining stubs using the real binaries.
 func TestApplicationContracts(t *testing.T) {
 	connect := func(addr string) *grpc.ClientConn {
 		conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -49,14 +51,18 @@ func TestApplicationContracts(t *testing.T) {
 	_, err = auth.Login(ctx, &a.LoginRequest{})
 	check("Login", err, codes.InvalidArgument, "VALIDATION_ERROR")
 	stub := func(name string, err error) { check(name, err, codes.Unimplemented, "NOT_IMPLEMENTED") }
-	_, err = ledger.CreateTransaction(ctx, &l.CreateTransactionRequest{})
-	stub("CreateTransaction", err)
-	_, err = ledger.ListTransactions(ctx, &l.ListTransactionsRequest{})
-	stub("ListTransactions", err)
-	_, err = ledger.UpsertBudget(ctx, &l.UpsertBudgetRequest{})
-	stub("UpsertBudget", err)
-	_, err = ledger.ListBudgets(ctx, &l.ListBudgetsRequest{})
-	stub("ListBudgets", err)
+	for _, ids := range [][]string{nil, {"invalid"}, {uuid.Nil.String()}, {uuid.NewString(), uuid.NewString()}} {
+		callCtx := metadata.NewOutgoingContext(ctx, metadata.MD{"x-user-id": ids})
+		_, err = ledger.CreateTransaction(callCtx, &l.CreateTransactionRequest{})
+		check("CreateTransaction", err, codes.Unauthenticated, "UNAUTHENTICATED")
+		_, err = ledger.ListTransactions(callCtx, &l.ListTransactionsRequest{})
+		check("ListTransactions", err, codes.Unauthenticated, "UNAUTHENTICATED")
+		_, err = ledger.UpsertBudget(callCtx, &l.UpsertBudgetRequest{})
+		check("UpsertBudget", err, codes.Unauthenticated, "UNAUTHENTICATED")
+		_, err = ledger.ListBudgets(callCtx, &l.ListBudgetsRequest{})
+		check("ListBudgets", err, codes.Unauthenticated, "UNAUTHENTICATED")
+	}
+	t.Log("4 Ledger RPCs reject missing, invalid, zero and duplicate identities with Unauthenticated")
 	_, err = ledger.GetSummary(ctx, &l.GetSummaryRequest{})
 	stub("GetSummary", err)
 	upload, err := ledger.ImportTransactions(ctx)

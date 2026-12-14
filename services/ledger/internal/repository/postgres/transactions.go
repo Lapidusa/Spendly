@@ -62,6 +62,9 @@ func (r *Transactions) List(ctx context.Context, user uuid.UUID, f domain.Filter
 		}
 		id = f.After.ID
 	}
+	if f.LookAhead {
+		f.Limit++
+	}
 	return many[domain.Transaction](ctx, r.db, "SELECT "+txnFields+` FROM public.transactions
  WHERE user_id=$1 AND ($2::date IS NULL OR transaction_date >= $2)
  AND ($3::date IS NULL OR transaction_date <= $3)

@@ -2,7 +2,7 @@
 
 Учебный проект магистратуры МФТИ по Go. Spendly предназначен для учёта личных доходов и расходов, контроля месячных бюджетов и аналитики, в том числе из Google Таблиц.
 
-**Этап 4.** Gateway принимает регистрацию и вход через Auth по gRPC, проверяет JWT и возвращает UUID пользователя через `GET /api/auth/me`. Работают `GET /ping` и `GET /ready`. Семь финансовых RPC Ledger пока возвращают `Unimplemented`. Их HTTP-маршруты появятся на следующих этапах.
+**Этап 5.** Gateway принимает регистрацию и вход через Auth, локально проверяет JWT и вызывает Ledger по gRPC. Через HTTP можно устанавливать месячные лимиты, создавать расходы и доходы, запрашивать бюджеты и страницы операций. Работают `GET /ping`, `GET /ready` и `GET /api/auth/me`. Методы отчёта, импорта и экспорта пока возвращают gRPC `Unimplemented`.
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
 
 ## Стек и окружение
 
-Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 4 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
+Go 1.27.5, net/http, Chi v5, gRPC-Go, protobuf, log/slog, pgx/v5 и Goose v3. Для запуска нужны Docker Desktop в режиме Linux containers, BuildKit и Compose с опцией `up --wait`. Этап 5 проверен с установленным Compose 5.3.1. PostgreSQL 17 и Redis 7 поставляются контейнерами. На первом запуске нужен доступ к реестру образов и Go-модулям. Локальный Go нужен для нативных проверок. GNU Make необязателен. Для Windows приведены команды PowerShell. Версии модулей закреплены в [go.mod](go.mod).
 
 ## Первый запуск в PowerShell
 
@@ -49,7 +49,7 @@ docker compose exec -T auth /auth healthcheck
 docker compose exec -T ledger /ledger healthcheck
 ```
 
-`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` вызывает Register и Login с пустыми полями и ожидает `InvalidArgument`, а от ListTransactions ожидает `Unimplemented`. Она проверяет структурированные причины ошибок без записи данных. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
+`/ping` возвращает HTTP 200 и `{"status":"ok"}`. `/ready` возвращает HTTP 200 и `{"status":"ready"}` при готовности обеих служб либо 503 с кодом `SERVICE_UNAVAILABLE`. Оба ответа содержат `X-Request-ID`. Команда `check-rpc` вызывает Register и Login с пустыми полями и ожидает `InvalidArgument`, проверяет `Unauthenticated` без владельца на всех четырёх финансовых RPC и `Unimplemented` у GetSummary. Она проверяет структурированные причины ошибок без записи данных. Команды `healthcheck` печатают SERVING. check-stack.ps1 также проверяет публикацию портов, полномочия ролей, использование схемы и ответы Redis с аутентификацией и без неё.
 
 ## Регистрация, вход и проверка JWT
 
@@ -91,6 +91,100 @@ $created.id -eq $me.user_id
 Сервер принимает один объект JSON до 16 КиБ с полями email и password. Для регистрации требуется 8–72 байта UTF-8 по действующему HTTP-контракту. Пробелы пароля значимы. Auth применяет bcrypt с `BCRYPT_COST` от 10 до 14, по умолчанию 12. При сравнении адресов используются удаление пробелов по краям и приведение к нижнему регистру в PostgreSQL. Неверный пароль и неизвестный адрес дают одинаковый 401 `INVALID_CREDENTIALS`.
 
 Auth подписывает RS256 с `JWT_ISSUER`, `JWT_AUDIENCE` и `JWT_ACCESS_TTL` (по умолчанию 15 минут, 900 секунд). TTL задаётся положительным целым числом секунд в формате Go duration, например `15m`. Gateway проверяет подпись, issuer, audience, обязательные iat, exp и sub, а также nbf при наличии. Допуск расхождения часов равен нулю. UUID берётся из sub. Входящий X-User-ID игнорируется. Проверка JWT в Gateway не удостоверяет личность внутреннего gRPC-клиента. Сеть rpc предназначена для доверенных локальных служб.
+
+## Месячный бюджет и операции
+
+Пройдите один из примеров входа выше с новым пользователем, затем в том же окне выполните общую подготовку и **один** вариант запросов ниже. Нужен PowerShell 7.3 или новее. Используйте тестовый стенд, примеры меняют данные. Лимит в 1000 ₽ равен 100000 копеек. После покупок на 700 и 300 ₽ свободных денег в категории не останется.
+
+| Метод | Параметры | Ответ |
+|---|---|---|
+| POST `/api/budgets` | `category_name`, `month` (YYYY-MM), `limit_minor` | 201 при создании, 200 при обновлении. UUID и `created_at` сохраняются. Повтор того же лимита не меняет запись и версию |
+| GET `/api/budgets` | Обязательный `month` | 200 и `items` |
+| POST `/api/transactions` | `category_name`, `kind`, `occurred_on` (YYYY-MM-DD), `amount_minor`, опционально строка `description` до 1000 символов | 201 и `replayed: false`, при повторе 200 с прежним UUID и `replayed: true` |
+| GET `/api/transactions` | Опционально `from`, `to` включительно, `category_id`, `limit` (1–100, по умолчанию 50), `cursor` | 200 и `items` по убыванию даты и UUID. Передайте `next_cursor` как `cursor` с теми же фильтрами. В конце `next_cursor` равен `null` |
+
+Для POST нужен один объект JSON до 16 КиБ. Суммы задаются положительными целыми числами int64. Только `expense` расходует месячный лимит. `income` не меняет остаток. Дата операции определяет месяц. Без лимита расход разрешён. Первый лимит и последующее снижение ниже суммы расходов дают 409 `LIMIT_BELOW_SPENT`. Пустые списки содержат `items: []`. Все четыре метода требуют Bearer JWT, владелец определяется по `sub`.
+
+Заголовок `Idempotency-Key` для покупки необязателен. Передайте один ненулевой UUID в канонической записи с маленькими буквами. После потери ответа используйте тот же ключ. У одного владельца сравниваются вид, сумма, день, категория и описание. В названии категории убираются крайние пробелы, группы пробельных символов заменяются одним пробелом, применяется NFC и сравнение без учёта регистра. Длина очищенного имени от 1 до 100 символов. Сохраняется первое написание. Описание сравнивается точно, отсутствие отличается от пустой строки. Изменение данных с тем же ключом даёт 409 `IDEMPOTENCY_CONFLICT`. Без ключа каждая отправка создаёт новую операцию, если хватает лимита.
+
+### Подготовка после входа
+
+```powershell
+$api = 'http://127.0.0.1:8080/api'
+$token = $login.access_token
+$k1 = [guid]::NewGuid().ToString()
+$k2 = [guid]::NewGuid().ToString()
+$k3 = [guid]::NewGuid().ToString()
+$budget = '{"category_name":"Продукты","month":"2026-12","limit_minor":100000}'
+$first = '{"category_name":"Продукты","kind":"expense","amount_minor":70000,"occurred_on":"2026-12-10"}'
+$second = $first.Replace('70000','30000')
+$extra = $first.Replace('70000','1')
+$period = 'transactions?from=2026-12-01&to=2026-12-31'
+```
+
+### Запросы через PowerShell
+
+```powershell
+$auth = @{Authorization="Bearer $token"}
+function Invoke-SpendlyPost($path, $json, $key) {
+    $headers = $auth.Clone()
+    if ($key) { $headers['Idempotency-Key'] = $key }
+    $params = @{
+        Method = 'Post'
+        Uri = "$api/$path"
+        Headers = $headers
+        Body = [Text.Encoding]::UTF8.GetBytes($json)
+        ContentType = 'application/json'
+    }
+    $result = Invoke-RestMethod @params -SkipHttpErrorCheck -StatusCodeVariable code
+    Write-Host "HTTP $code"
+    $result
+}
+Invoke-SpendlyPost budgets $budget
+$t1 = Invoke-SpendlyPost transactions $first $k1
+Invoke-SpendlyPost transactions $second $k2
+$again = Invoke-SpendlyPost transactions $first $k1
+$again.replayed -and ($again.id -eq $t1.id)
+Invoke-SpendlyPost transactions $extra $k1
+$denied = Invoke-SpendlyPost transactions $extra $k3
+$denied.error.code
+$denied.error.details
+Invoke-SpendlyPost budgets ($budget.Replace('100000','99999'))
+Invoke-RestMethod -Headers $auth -Uri "$api/budgets?month=2026-12"
+Invoke-RestMethod -Headers $auth -Uri "$api/$period"
+Invoke-SpendlyPost budgets ($budget.Replace('100000','120000'))
+Invoke-SpendlyPost transactions ($extra.Replace('2026-12-10','2027-01-01'))
+```
+
+### Запросы через cURL в PowerShell
+
+Выполните подготовку после входа для отдельного пользователя. JWT и ключи передаются через стандартный ввод. Для примеров с 409 cURL выводит тело ошибки и HTTP-код.
+
+```powershell
+$bearer = "Authorization: Bearer $token"
+function Invoke-SpendlyCurl($path, $json, $key) {
+    $headers = @($bearer)
+    if ($key) { $headers += "Idempotency-Key: $key" }
+    $headers | curl.exe -sS -H '@-' -H 'Content-Type: application/json' --data-binary $json -w "HTTP %{http_code}\n" "$api/$path"
+}
+Invoke-SpendlyCurl budgets $budget
+Invoke-SpendlyCurl transactions $first $k1
+Invoke-SpendlyCurl transactions $second $k2
+Invoke-SpendlyCurl transactions $first $k1
+Invoke-SpendlyCurl transactions $extra $k1
+Invoke-SpendlyCurl transactions $extra $k3
+Invoke-SpendlyCurl budgets ($budget.Replace('100000','99999'))
+$bearer | curl.exe -fsS -H '@-' "$api/budgets?month=2026-12"
+$bearer | curl.exe -fsS -H '@-' "$api/$period"
+Invoke-SpendlyCurl budgets ($budget.Replace('100000','120000'))
+Invoke-SpendlyCurl transactions ($extra.Replace('2026-12-10','2027-01-01'))
+```
+
+После трёх ответов 201 повтор K1 даёт 200. Затем идут три ответа 409 с кодами `IDEMPOTENCY_CONFLICT`, `BUDGET_EXCEEDED` и `LIMIT_BELOW_SPENT`. В декабре остаются один бюджет и две операции на 100000. Повышение лимита возвращает 200, январский расход без лимита получает 201.
+
+```json
+{"error":{"code":"BUDGET_EXCEEDED","message":"Превышен лимит бюджета","details":{"limit_minor":100000,"spent_minor":100000,"remaining_minor":0,"requested_minor":1},"request_id":"9a74f91c-e594-4d37-bc15-e42e674a8854"}}
+```
 
 ## PostgreSQL и миграции
 
@@ -173,6 +267,8 @@ lint выполняет go vet. В командах со скриптом выб
 ```
 
 Аналоги в Make — `make test-integration` и `make test-integration-race`. Для миграций доступны одноимённые цели Make. Тестовый сценарий через Go и Docker создаёт отдельный Compose-проект со случайным именем, собственными паролями и томом. Проверяет Up/Down/Up, репозитории и границы пользователей, повторяет конкурентные тесты, записывает синтетический набор, проверяет все девять RPC на собранных бинарниках, проходит регистрацию, конкурентный повтор, вход и /me для двух пользователей, проверяет прежний JWT после перезапуска Auth и Gateway, останавливает по очереди тестовые Auth, Ledger и PostgreSQL, дожидается восстановления readiness и сравнивает полные строки после запуска базы. В конце очищает ресурсы своего запуска. Основное окружение может продолжать работу.
+
+Два тестовых Gateway подключены к разным процессам Ledger с общей тестовой БД. Для пяти гонок выполняются по три пары одновременных запросов. Проверяются ответы, записи, суммы, версии и соответствие каждого HTTP request ID журналу нужного Ledger. Сценарий также проверяет откат при ошибке версии, отмену ожидания блокировки и повтор с исходным ключом после перезапуска БД. Режим `test-integration-race` собирает и тесты, и службы с детектором гонок.
 
 ## Структура
 

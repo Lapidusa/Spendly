@@ -74,7 +74,23 @@ func (c *Clients) CheckContracts(ctx context.Context) error {
 	if !matches(err, codes.InvalidArgument, "VALIDATION_ERROR") {
 		return fmt.Errorf("unexpected Login result: %s", status.Code(err))
 	}
+	_, err = c.Ledger.CreateTransaction(ctx, &ledgerv1.CreateTransactionRequest{})
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected CreateTransaction result: %s", status.Code(err))
+	}
 	_, err = c.Ledger.ListTransactions(ctx, &ledgerv1.ListTransactionsRequest{})
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected ListTransactions result: %s", status.Code(err))
+	}
+	_, err = c.Ledger.UpsertBudget(ctx, &ledgerv1.UpsertBudgetRequest{})
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected UpsertBudget result: %s", status.Code(err))
+	}
+	_, err = c.Ledger.ListBudgets(ctx, &ledgerv1.ListBudgetsRequest{})
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected ListBudgets result: %s", status.Code(err))
+	}
+	_, err = c.Ledger.GetSummary(ctx, &ledgerv1.GetSummaryRequest{})
 	if !matches(err, codes.Unimplemented, "NOT_IMPLEMENTED") {
 		return fmt.Errorf("unexpected Ledger result: %s", status.Code(err))
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 
 	"github.com/Lapidusa/Spendly/internal/database"
@@ -21,7 +22,7 @@ import (
 )
 
 type Schema struct {
-	Register     func(grpc.ServiceRegistrar, database.DBTX)
+	Register     func(grpc.ServiceRegistrar, *pgxpool.Pool)
 	MapError     func(error) error
 	Files        fs.FS
 	ReadinessSQL string

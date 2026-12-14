@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	authv1 "github.com/Lapidusa/Spendly/gen/go/auth/v1"
+	ledgerv1 "github.com/Lapidusa/Spendly/gen/go/ledger/v1"
 	"github.com/Lapidusa/Spendly/internal/accessjwt"
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/handler"
@@ -16,7 +17,7 @@ import (
 	"github.com/Lapidusa/Spendly/services/gateway/internal/response"
 )
 
-func New(log *slog.Logger, ready func(context.Context) error, authClient authv1.AuthServiceClient, verifier *accessjwt.Verifier) *chi.Mux {
+func New(log *slog.Logger, ready func(context.Context) error, authClient authv1.AuthServiceClient, ledgerClient ledgerv1.LedgerServiceClient, verifier *accessjwt.Verifier) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Access(log), middleware.Recover(log))
 	r.Get("/ping", handler.Ping(log))
@@ -33,6 +34,11 @@ func New(log *slog.Logger, ready func(context.Context) error, authClient authv1.
 	r.Group(func(protected chi.Router) {
 		protected.Use(middleware.Bearer(log, verifier))
 		protected.Get("/api/auth/me", auth.Me)
+		finance := handler.Finance{Log: log, Client: ledgerClient}
+		protected.Post("/api/transactions", finance.CreateTransaction)
+		protected.Get("/api/transactions", finance.ListTransactions)
+		protected.Post("/api/budgets", finance.UpsertBudget)
+		protected.Get("/api/budgets", finance.ListBudgets)
 	})
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		response.Error(log, w, http.StatusNotFound, "NOT_FOUND", "Маршрут не найден")

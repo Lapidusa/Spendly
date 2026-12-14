@@ -241,7 +241,7 @@ func TestGatewayUnaryTransport(t *testing.T) {
 
 func TestHTTPToLedgerIdentity(t *testing.T) {
 	f := setup(t, time.Second)
-	r := router.New(f.log, f.Ready, f.Auth, nil)
+	r := router.New(f.log, f.Ready, f.Auth, f.Ledger, nil)
 	r.Get("/fixture", func(w http.ResponseWriter, r *http.Request) {
 		_, err := f.Ledger.ListTransactions(r.Context(), &l.ListTransactionsRequest{})
 		if err != nil {
@@ -282,7 +282,7 @@ func TestUnaryCancellationAndDeadline(t *testing.T) {
 }
 func TestReadinessOnServiceLoss(t *testing.T) {
 	f := setup(t, time.Second)
-	r := router.New(f.log, f.Ready, f.Auth, nil)
+	r := router.New(f.log, f.Ready, f.Auth, f.Ledger, nil)
 	f.stopAuth()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -428,7 +428,7 @@ func TestVerifiedIdentityReachesLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal("signing")
 	}
-	r := router.New(f.log, f.Ready, f.Auth, verifier)
+	r := router.New(f.log, f.Ready, f.Auth, f.Ledger, verifier)
 	r.With(middleware.Bearer(f.log, verifier)).Get("/verified-fixture", func(w http.ResponseWriter, r *http.Request) {
 		_, err := f.Ledger.ListTransactions(r.Context(), &l.ListTransactionsRequest{})
 		if err != nil {
@@ -458,7 +458,7 @@ func TestVerifiedIdentityReachesLedger(t *testing.T) {
 func TestDiagnosticRPCs(t *testing.T) {
 	f := setup(t, time.Second)
 	if err := f.CheckContracts(t.Context()); err == nil {
-		t.Fatal("diagnostic accepted successful Ledger response in place of a registered stub")
+		t.Fatal("diagnostic accepted a Ledger call without a verified owner")
 	}
 	if matches(status.Error(codes.Unimplemented, "unknown"), codes.Unimplemented, "NOT_IMPLEMENTED") {
 		t.Fatal("unexpected success for unknown service")

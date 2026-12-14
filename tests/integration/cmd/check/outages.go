@@ -20,7 +20,7 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := run(build...); err != nil {
 		return err
 	}
-	if err := run("up", "-d", "--no-deps", "gateway", "auth", "ledger"); err != nil {
+	if err := run("up", "-d", "--no-deps", "gateway", "auth", "ledger", "gateway2", "ledger2"); err != nil {
 		return err
 	}
 
@@ -59,6 +59,9 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := httpStatus("ready", "200"); err != nil {
 		return err
 	}
+	if err := await("200", "exec", "-T", "gateway2", "curl", "--silent", "--max-time", "3", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:8080/ready"); err != nil {
+		return err
+	}
 	if err := run("exec", "-T", "gateway", "/out/gateway", "check-rpc"); err != nil {
 		return err
 	}
@@ -67,6 +70,16 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	}
 	if err := scenario("TestAuthFlow"); err != nil {
 		return err
+	}
+	for _, name := range []string{"TestFinanceFlow", "TestFinanceEdges", "TestFinanceRaces"} {
+		if err := scenario(name); err != nil {
+			return err
+		}
+	}
+	for range 2 {
+		if err := run("exec", "-T", "gateway", "/out/gateway", "check-rpc"); err != nil {
+			return err
+		}
 	}
 	if err := run("restart", "auth", "gateway"); err != nil {
 		return err
@@ -92,6 +105,11 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 				return err
 			}
 		}
+		if svc == "ledger" {
+			if err := scenario("TestFinanceUnavailable"); err != nil {
+				return err
+			}
+		}
 		if err := run("start", svc); err != nil {
 			return err
 		}
@@ -100,6 +118,11 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 		}
 		if svc == "auth" {
 			if err := scenario("TestAuthRestored"); err != nil {
+				return err
+			}
+		}
+		if svc == "ledger" {
+			if err := scenario("TestFinanceRestored"); err != nil {
 				return err
 			}
 		}
@@ -124,6 +147,9 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 		return err
 	}
 	if err := httpStatus("ready", "200"); err != nil {
+		return err
+	}
+	if err := scenario("TestFinanceRestart"); err != nil {
 		return err
 	}
 	fmt.Println("PostgreSQL outage: both health services NOT_SERVING -> SERVING, /ready 503 -> 200")

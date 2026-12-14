@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 
 	"github.com/Lapidusa/Spendly/internal/accessjwt"
-	"github.com/Lapidusa/Spendly/internal/database"
 	"github.com/Lapidusa/Spendly/internal/grpcapp"
 	"github.com/Lapidusa/Spendly/internal/process"
 	"github.com/Lapidusa/Spendly/services/auth/internal/password"
@@ -33,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		schema.Register = func(reg grpc.ServiceRegistrar, db database.DBTX) {
+		schema.Register = func(reg grpc.ServiceRegistrar, db *pgxpool.Pool) {
 			transportgrpc.Bind(reg, usecase.New(postgres.NewUsers(db), passwords, signer))
 		}
 	}

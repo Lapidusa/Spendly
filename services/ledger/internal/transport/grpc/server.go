@@ -3,20 +3,35 @@ package transportgrpc
 import (
 	"context"
 	"errors"
+
+	"google.golang.org/grpc"
+
 	pb "github.com/Lapidusa/Spendly/gen/go/ledger/v1"
 	"github.com/Lapidusa/Spendly/internal/database"
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/services/ledger/internal/domain"
-	"google.golang.org/grpc"
+	"github.com/Lapidusa/Spendly/services/ledger/internal/usecase"
 )
 
 type Server struct {
 	pb.UnimplementedLedgerServiceServer
+	ledger *usecase.Ledger
 }
 
-func Register(reg grpc.ServiceRegistrar) { pb.RegisterLedgerServiceServer(reg, &Server{}) }
+func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger) {
+	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger})
+}
 func MapError(err error) error {
+	var exceeded *domain.BudgetExceeded
 	switch {
+	case errors.As(err, &exceeded):
+		f := rpcfault.Named("BUDGET_EXCEEDED")
+		f.Budget = &pb.BudgetExceededDetail{LimitMinor: exceeded.LimitMinor, SpentMinor: exceeded.SpentMinor, RemainingMinor: exceeded.RemainingMinor, RequestedMinor: exceeded.RequestedMinor}
+		return f.Err()
+	case errors.Is(err, domain.ErrLimitBelowSpent):
+		return rpcfault.Named("LIMIT_BELOW_SPENT").Err()
+	case errors.Is(err, domain.ErrInvalidTransaction):
+		return rpcfault.Named("VALIDATION_ERROR").Err()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	case errors.Is(err, domain.ErrCategoryNotFound):

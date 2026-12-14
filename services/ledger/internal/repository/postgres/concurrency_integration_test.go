@@ -258,3 +258,59 @@ func TestConcurrentBudgetLocks(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelWaitingExpense(t *testing.T) {
+	f := setup(t)
+	holder, err := f.pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(f.ctx)
+	scope := domain.BudgetScope{UserID: f.user, CategoryID: f.cat.ID, Month: f.month}
+	if err = (txLocks{holder}).LockBudgets(f.ctx, scope); err != nil {
+		t.Fatal(err)
+	}
+	ledger := usecase.New(NewUnitOfWork(f.pool))
+	key := uuid.New()
+	input := usecase.CreateInput{CategoryName: f.cat.Name, Kind: "expense", AmountMinor: 1, Date: f.month, Key: &key}
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, _, err := ledger.CreateTransaction(ctx, f.user, input); done <- err }()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		if err := f.pool.QueryRow(f.ctx, "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid)))", holder.Conn().PgConn().PID()).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-f.ctx.Done():
+			t.Fatal(f.ctx.Err())
+		case <-done:
+			t.Fatal("expense did not wait")
+		}
+	}
+	cancel()
+	select {
+	case err = <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("cancellation lost")
+		}
+	case <-f.ctx.Done():
+		t.Fatal("expense did not cancel")
+	}
+	if err = holder.Rollback(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, replayed, err := ledger.CreateTransaction(f.ctx, f.user, input); err != nil || replayed {
+		t.Fatal("cannot reuse canceled key")
+	}
+	if v, err := NewVersions(f.pool).Get(f.ctx, f.user); err != nil || v != 1 {
+		t.Fatal("invalid version after cancellation")
+	}
+}

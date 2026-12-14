@@ -200,13 +200,18 @@ func TestAuthFlow(t *testing.T) {
 	}
 }
 
-func checkSession(t *testing.T, available bool) {
+func savedSession(t *testing.T) identity {
 	t.Helper()
 	var saved identity
 	data, err := os.ReadFile(sessionPath)
 	if err != nil || json.Unmarshal(data, &saved) != nil {
 		t.Fatal("cannot load test session")
 	}
+	return saved
+}
+func checkSession(t *testing.T, available bool) {
+	t.Helper()
+	saved := savedSession(t)
 	if expectHTTP(t, "me", 200, "", "", "", saved.Token, uuid.NewString()).UserID != saved.ID {
 		t.Fatal("original token identity changed")
 	}

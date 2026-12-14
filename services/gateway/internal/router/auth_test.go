@@ -69,7 +69,7 @@ func TestAuthHTTP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			auth := &testAuth{err: tc.rpcErr}
-			r := New(slog.New(slog.NewJSONHandler(&logs, nil)), func(context.Context) error { return nil }, auth, nil)
+			r := New(slog.New(slog.NewJSONHandler(&logs, nil)), func(context.Context) error { return nil }, auth, nil, nil)
 			req := httptest.NewRequest("POST", "/api/auth/"+tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", tc.content)
 			req.Header.Set("Authorization", "sensitive-header")

@@ -15,6 +15,7 @@ type CategoryRepository interface {
 	GetByID(context.Context, uuid.UUID, uuid.UUID) (domain.Category, error)
 	GetByName(context.Context, uuid.UUID, string) (domain.Category, error)
 	ListByUser(context.Context, uuid.UUID) ([]domain.Category, error)
+	ByIDs(context.Context, uuid.UUID, []uuid.UUID) ([]domain.Category, error)
 }
 type BudgetRepository interface {
 	Upsert(context.Context, uuid.UUID, uuid.UUID, time.Time, int64) (domain.Budget, error)

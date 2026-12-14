@@ -102,7 +102,7 @@ func run(race bool) (err error) {
 		if err := test("1", "^"+name+"$", "./tests/integration"); err != nil {
 			return err
 		}
-		if name == "TestAuthFlow" {
+		if name == "TestFinanceRaces" {
 			var snapshotErr error
 			before, snapshotErr = snapshot()
 			return snapshotErr
@@ -126,7 +126,7 @@ func run(race bool) (err error) {
 		return errors.New("persistence snapshot mismatch")
 	}
 	var serviceLogs bytes.Buffer
-	logs := command(ctx, "logs", "--no-color", "gateway", "auth", "ledger")
+	logs := command(ctx, "logs", "--no-color", "gateway", "auth", "ledger", "ledger2", "gateway2")
 	logs.Stdout = &serviceLogs
 	if err := logs.Run(); err != nil {
 		return err
@@ -134,7 +134,7 @@ func run(race bool) (err error) {
 	if strings.Contains(serviceLogs.String(), "WARNING: DATA RACE") {
 		return errors.New("race detector reported a service data race")
 	}
-	for _, marker := range []string{"Bearer ", "eyJ", "$2a$", "$2b$", "-----BEGIN PRIVATE KEY-----"} {
+	for _, marker := range []string{"Bearer ", "eyJ", "$2a$", "$2b$", "-----BEGIN PRIVATE KEY-----", "private-finance-marker", "SQLSTATE", "idempotency_key"} {
 		if strings.Contains(serviceLogs.String(), marker) {
 			return errors.New("sensitive authentication data in service logs")
 		}
@@ -145,7 +145,48 @@ func run(race bool) (err error) {
 			return errors.New("integration credentials found in service logs")
 		}
 	}
+	if err := verifyDispatch(ctx, command, serviceLogs.String()); err != nil {
+		return err
+	}
 	fmt.Println("Service logs checked for test credentials and race reports")
 	fmt.Printf("Persistence OK: %d complete rows identical after restart and repeated migrations; SHA-256 %x\n", strings.Count(after, "\n"), sha256.Sum256([]byte(after)))
+	return nil
+}
+
+// Match the actual HTTP request IDs to the two Ledger processes, including
+// failed and replayed writes. Never print the test keys or raw logs.
+func verifyDispatch(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, all string) error {
+	read := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := command(ctx, args...)
+		cmd.Stdout = &out
+		err := cmd.Run()
+		return out.String(), err
+	}
+	evidence, err := read("run", "--rm", "--no-deps", "runner", "cat", "/state/dispatch")
+	if err != nil {
+		return err
+	}
+	a, err := read("logs", "--no-color", "ledger")
+	if err != nil {
+		return err
+	}
+	b, err := read("logs", "--no-color", "ledger2")
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimSpace(evidence), "\n")
+	for _, line := range lines {
+		ids := strings.Fields(line)
+		if len(ids) < 2 || !strings.Contains(a, ids[0]) || strings.Contains(b, ids[0]) || !strings.Contains(b, ids[1]) || strings.Contains(a, ids[1]) {
+			return errors.New("request IDs do not match separate Ledger processes")
+		}
+		for _, key := range ids[2:] {
+			if strings.Contains(all, key) {
+				return errors.New("idempotency key found in logs")
+			}
+		}
+	}
+	fmt.Printf("Verified dispatch of %d HTTP race pairs via separate ledger and ledger2 logs\n", len(lines))
 	return nil
 }

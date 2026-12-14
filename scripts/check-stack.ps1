@@ -29,7 +29,7 @@ try {
     if ($ready.status -ne 'ready') { throw 'Unexpected /ready response' }
     docker compose exec -T gateway /gateway check-rpc
     if ($LASTEXITCODE -ne 0) { throw 'Gateway RPC registration check failed' }
-    'Named health, Auth validation and Ledger Unimplemented verified through Gateway clients.'
+    'Named health, Auth validation, Ledger authentication and GetSummary stub verified through Gateway clients.'
     $sql = @'
 \getenv auth_db AUTH_DB_NAME
 \getenv ledger_db LEDGER_DB_NAME

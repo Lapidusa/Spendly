@@ -1,22 +1,14 @@
 package handler
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"io"
 	"log/slog"
-	"mime"
 	"net/http"
-	"unicode/utf8"
 
 	pb "github.com/Lapidusa/Spendly/gen/go/auth/v1"
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/internal/rpcmeta"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/response"
 )
-
-const maxAuthBody = 16 << 10
 
 type Auth struct {
 	Log    *slog.Logger
@@ -25,66 +17,10 @@ type Auth struct {
 
 type credentials struct{ email, password string }
 
-// Decode the two exact field names once each, including escaped JSON keys.
-func decodeCredentials(data []byte) (credentials, bool) {
-	var c credentials
-	if !utf8.Valid(data) {
-		return c, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return c, false
-	}
-	for dec.More() {
-		key, err := dec.Token()
-		if err != nil {
-			return c, false
-		}
-		value, err := dec.Token()
-		str, ok := value.(string)
-		if err != nil || !ok || str == "" {
-			return c, false
-		}
-		switch key {
-		case "email":
-			if c.email != "" {
-				return c, false
-			}
-			c.email = str
-		case "password":
-			if c.password != "" {
-				return c, false
-			}
-			c.password = str
-		default:
-			return c, false
-		}
-	}
-	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
-		return c, false
-	}
-	_, err := dec.Token()
-	return c, err == io.EOF && c.email != "" && c.password != ""
-}
-
 func (a Auth) read(w http.ResponseWriter, r *http.Request) (credentials, bool) {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-		response.Error(a.Log, w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Ожидается application/json")
-		return credentials{}, false
-	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAuthBody))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		response.Error(a.Log, w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Слишком большой запрос")
-		return credentials{}, false
-	}
-	c, valid := decodeCredentials(data)
-	if err != nil || !valid || r.URL.RawQuery != "" {
-		response.GRPC(a.Log, w, r, rpcfault.Named("VALIDATION_ERROR").Err())
-		return credentials{}, false
-	}
-	return c, true
+	var c credentials
+	ok := readObject(a.Log, w, r, map[string]any{"email": &c.email, "password": &c.password})
+	return c, ok
 }
 
 func (a Auth) Register(w http.ResponseWriter, r *http.Request) {
