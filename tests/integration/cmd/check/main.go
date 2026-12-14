@@ -131,6 +131,16 @@ func run(race bool) (err error) {
 	if err := logs.Run(); err != nil {
 		return err
 	}
+	var dbLogs bytes.Buffer
+	pgLogs := command(ctx, "logs", "--no-color", "postgres")
+	pgLogs.Stdout = &dbLogs
+	if err := pgLogs.Run(); err != nil {
+		return err
+	}
+	if strings.Contains(dbLogs.String(), "@example.test") || strings.Contains(serviceLogs.String(), "@example.test") {
+		return errors.New("test email found in database or application logs")
+	}
+	fmt.Println("No synthetic account email in PostgreSQL or service logs")
 	if strings.Contains(serviceLogs.String(), "WARNING: DATA RACE") {
 		return errors.New("race detector reported a service data race")
 	}

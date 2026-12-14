@@ -71,7 +71,7 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := scenario("TestAuthFlow"); err != nil {
 		return err
 	}
-	for _, name := range []string{"TestFinanceFlow", "TestFinanceEdges", "TestFinanceRaces"} {
+	for _, name := range []string{"TestFinanceFlow", "TestFinanceEdges", "TestLargeBudgetMonth", "TestSchemaReadiness", "TestFinanceRaces"} {
 		if err := scenario(name); err != nil {
 			return err
 		}
@@ -138,6 +138,9 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 		return err
 	}
 	if err := httpStatus("ping", "200"); err != nil {
+		return err
+	}
+	if err := scenario("TestStorageUnavailable"); err != nil {
 		return err
 	}
 	if err := run("start", "postgres"); err != nil {
