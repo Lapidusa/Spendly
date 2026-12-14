@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Lapidusa/Spendly/services/ledger/internal/domain"
@@ -53,24 +54,36 @@ func (r *Transactions) List(ctx context.Context, user uuid.UUID, f domain.Filter
 	if err != nil || (from != nil && to != nil && from.After(*to)) {
 		return nil, domain.ErrInvalidDate
 	}
-	var after *time.Time
-	var id uuid.UUID
+	// Only include active predicates. In generic prepared plans, nullable OR
+	// guards turn a deep cursor into a scan from the start of the owner's history.
+	query := "SELECT " + txnFields + " FROM public.transactions WHERE user_id=@user"
+	args := pgx.NamedArgs{"user": user}
+	if from != nil {
+		query += " AND transaction_date>=@from"
+		args["from"] = *from
+	}
+	if to != nil {
+		query += " AND transaction_date<=@to"
+		args["to"] = *to
+	}
+	if f.CategoryID != nil {
+		query += " AND category_id=@category"
+		args["category"] = *f.CategoryID
+	}
 	if f.After != nil {
-		after, err = optionalDate(&f.After.Date)
+		after, err := domain.Date(f.After.Date)
 		if err != nil || f.After.ID == uuid.Nil {
 			return nil, domain.ErrInvalidPage
 		}
-		id = f.After.ID
+		query += " AND (transaction_date,id)<(@after,@id)"
+		args["after"] = after
+		args["id"] = f.After.ID
 	}
 	if f.LookAhead {
 		f.Limit++
 	}
-	return many[domain.Transaction](ctx, r.db, "SELECT "+txnFields+` FROM public.transactions
- WHERE user_id=$1 AND ($2::date IS NULL OR transaction_date >= $2)
- AND ($3::date IS NULL OR transaction_date <= $3)
- AND ($4::uuid IS NULL OR category_id=$4)
- AND ($5::date IS NULL OR (transaction_date,id)<($5,$6::uuid))
- ORDER BY transaction_date DESC,id DESC LIMIT $7`, user, from, to, f.CategoryID, after, id, f.Limit)
+	args["limit"] = f.Limit
+	return many[domain.Transaction](ctx, r.db, query+" ORDER BY transaction_date DESC,id DESC LIMIT @limit", args)
 }
 func (r *Transactions) SumByCategoryAndMonth(ctx context.Context, user, category uuid.UUID, month time.Time) (int64, error) {
 	month, err := domain.Month(month)
