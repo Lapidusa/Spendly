@@ -105,6 +105,9 @@ func TestFinanceHTTP(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	check("GET", "auth/me?user_id="+uuid.NewString(), "", jsonType, token, 400, 0)
+	check("GET", "auth/me", "{}", jsonType, token, 400, 0)
+	check("GET", "auth/me", "", jsonType, token, 200, 0)
 	for _, route := range []string{"transactions", "budgets"} {
 		for _, method := range []string{"GET", "POST"} {
 			for _, bad := range []string{"", "invalid"} {

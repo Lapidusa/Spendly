@@ -2,13 +2,12 @@ package handler
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
-	"unicode/utf8"
 
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/response"
@@ -40,45 +39,46 @@ func readObject(log *slog.Logger, w http.ResponseWriter, r *http.Request, fields
 }
 
 // Consume exact names once. **string denotes an optional string (empty is distinct
-// from missing). Money is a positive JSON integer, never converted via float64.
+// from missing). jsontext rejects duplicate names, malformed UTF-8 and unpaired
+// UTF-16 escapes instead of silently substituting a replacement character.
 func decodeObject(data []byte, fields map[string]any) bool {
-	if !utf8.Valid(data) {
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	if token, err := dec.ReadToken(); err != nil || token.Kind() != jsontext.KindBeginObject {
 		return false
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return false
-	}
-	for dec.More() {
-		key, err := dec.Token()
-		name, ok := key.(string)
-		if err != nil || !ok {
+	for {
+		key, err := dec.ReadToken()
+		if err != nil {
 			return false
 		}
-		value, err := dec.Token()
+		if key.Kind() == jsontext.KindEndObject {
+			break
+		}
+		if key.Kind() != jsontext.KindString {
+			return false
+		}
+		name := key.String()
+		value, err := dec.ReadToken()
 		if err != nil {
 			return false
 		}
 		switch dest := fields[name].(type) {
 		case *string:
-			v, ok := value.(string)
-			if !ok || v == "" {
+			if value.Kind() != jsontext.KindString || value.String() == "" {
 				return false
 			}
-			*dest = v
+			*dest = value.String()
 		case **string:
-			v, ok := value.(string)
-			if !ok {
+			if value.Kind() != jsontext.KindString {
 				return false
 			}
+			v := value.String()
 			*dest = &v
 		case *int64:
-			n, ok := value.(json.Number)
-			if !ok {
+			if value.Kind() != jsontext.KindNumber {
 				return false
 			}
-			amount, err := n.Int64()
+			amount, err := value.Int()
 			if err != nil || amount <= 0 {
 				return false
 			}
@@ -93,9 +93,6 @@ func decodeObject(data []byte, fields map[string]any) bool {
 			return false
 		}
 	}
-	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
-		return false
-	}
-	_, err := dec.Token()
+	_, err := dec.ReadToken()
 	return err == io.EOF
 }

@@ -73,5 +73,9 @@ func (a Auth) Me(w http.ResponseWriter, r *http.Request) {
 		response.GRPC(a.Log, w, r, rpcfault.Named("UNAUTHENTICATED").Err())
 		return
 	}
+	if r.URL.RawQuery != "" || r.ContentLength != 0 {
+		invalid(a.Log, w, r)
+		return
+	}
 	response.JSON(a.Log, w, http.StatusOK, map[string]string{"user_id": id.String()})
 }
