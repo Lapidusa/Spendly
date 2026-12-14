@@ -159,18 +159,38 @@ func TestCacheOffline(t *testing.T) {
 	a := cacheOwner(t)
 	verifyCacheExpense(t, a, "offline", 100)
 	a.expect(t, expense(food, 100, ""), 201, "")
+	other := newAccount(t)
+	data, err := json.Marshal(other.identity)
+	if err != nil || os.WriteFile("/state/offline-csv", data, 0600) != nil {
+		t.Fatal("offline csv owner")
+	}
+	if got, _ := other.importCSV(t, "gateway2", csvHeader+"expense,123,2026-12-21,Food\n", 200); got.Imported != 1 {
+		t.Fatal("CSV during Redis outage")
+	}
+	if other.summary(t, cacheFrom, cacheTo).Expense != 123 {
+		t.Fatal("offline CSV report")
+	}
 	verifyCacheExpense(t, a, "updated", 200)
 }
 func TestCacheRestored(t *testing.T) {
 	a := cacheOwner(t)
 	verifyCacheExpense(t, a, "restored", 200)
 	verifyCacheExpense(t, a, "restored2", 200)
+	var other account
+	data, err := os.ReadFile("/state/offline-csv")
+	if err != nil || json.Unmarshal(data, &other.identity) != nil || other.summary(t, cacheFrom, cacheTo).Expense != 123 {
+		t.Fatal("CSV after Redis recovery")
+	}
+	t.Log("CSV import with Redis stopped, updated report verified after recovery")
 }
 func TestCacheBeforeDBStop(t *testing.T) {
 	verifyCacheExpense(t, cacheOwner(t), "beforedb", 200)
 }
 func TestCacheDBOffline(t *testing.T) {
 	cacheOwner(t).expect(t, get(reportPath+cacheFrom+"&to="+cacheTo), 503, "SERVICE_UNAVAILABLE")
+	a := cacheOwner(t)
+	a.importCSV(t, "gateway", csvHeader+"expense,123,2026-12-21,Food\n", 503)
+	a.expect(t, get("transactions/export.csv"), 503, "SERVICE_UNAVAILABLE")
 	t.Log("cache PostgreSQL offline: HTTP 503 with warm Redis")
 }
 func TestCacheDBRestored(t *testing.T) {

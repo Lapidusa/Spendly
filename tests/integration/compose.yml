@@ -57,7 +57,8 @@ services:
     networks: [default, cache]
     command: ["/out/ledger"]
     volumes: [bin:/out:ro]
-    environment:
+    environment: &ledgerEnv
+      CSV_WORKERS: "4"
       APP_ENV: test
       POSTGRES_HOST: postgres
       REDIS_PASSWORD: ${SPENDLY_TEST_REDIS:?use the integration runner}
@@ -69,6 +70,9 @@ services:
       GRPC_HEALTH_TIMEOUT: 250ms
   ledger2:
     <<: *ledger
+    environment:
+      <<: *ledgerEnv
+      CSV_WORKERS: "1"
   gateway: &gateway
     image: spendly-integration-go:1.27.5
     command: ["/out/gateway"]
@@ -112,6 +116,7 @@ services:
       - ../../gen:/src/gen:ro
       - ../../pkg:/src/pkg:ro
       - ../../tests:/src/tests:ro
+      - ../../examples:/src/examples:ro
       - gocache:/root/.cache/go-build
 volumes:
   cachedata:

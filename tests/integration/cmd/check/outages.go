@@ -92,7 +92,7 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := scenario("TestAuthFlow"); err != nil {
 		return err
 	}
-	for _, name := range []string{"TestFinanceFlow", "TestFinanceEdges", "TestExpenseMonthBounds", "TestFinanceReadback", "TestBudgetWriteDeadline", "TestLargeBudgetMonth", "TestSummaryFlow", "TestCacheFlow", "TestSummaryEdges", "TestLargeSummary", "TestSchemaReadiness", "TestFinanceRaces"} {
+	for _, name := range []string{"TestCSVFlow", "TestCSVTransport", "TestCSVConcurrency", "TestFinanceFlow", "TestFinanceEdges", "TestExpenseMonthBounds", "TestFinanceReadback", "TestBudgetWriteDeadline", "TestLargeBudgetMonth", "TestSummaryFlow", "TestCacheFlow", "TestSummaryEdges", "TestLargeSummary", "TestSchemaReadiness", "TestFinanceRaces"} {
 		if err := scenario(name); err != nil {
 			return err
 		}

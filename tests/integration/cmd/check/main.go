@@ -150,7 +150,7 @@ func run(race bool) (err error) {
 	if strings.Contains(serviceLogs.String(), "WARNING: DATA RACE") {
 		return errors.New("race detector reported a service data race")
 	}
-	for _, marker := range []string{"Bearer ", "eyJ", "$2a$", "$2b$", "-----BEGIN PRIVATE KEY-----", "private-finance-marker", "SQLSTATE", "idempotency_key"} {
+	for _, marker := range []string{"Bearer ", "eyJ", "$2a$", "$2b$", "-----BEGIN PRIVATE KEY-----", "private-finance-marker", "private-CSV-marker", "Кофе", "Вторая покупка", "00000000-0000-4000-8000-000000000001", "SQLSTATE", "idempotency_key"} {
 		if strings.Contains(serviceLogs.String(), marker) {
 			return errors.New("sensitive authentication data in service logs")
 		}
@@ -199,6 +199,13 @@ func verifyDispatch(ctx context.Context, command func(context.Context, ...string
 		return err
 	}
 	if err = checkCache(cacheEvidence, a, b); err != nil {
+		return err
+	}
+	csvIDs, err := read("run", "--rm", "--no-deps", "runner", "cat", "/state/csv")
+	if err != nil {
+		return err
+	}
+	if err = checkCSVDispatch(csvIDs, a, b); err != nil {
 		return err
 	}
 	fmt.Printf("Verified dispatch of %d HTTP race pairs via separate ledger and ledger2 logs\n", len(dispatchCases)*dispatchRepeats)
