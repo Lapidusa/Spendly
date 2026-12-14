@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// TestApplicationContracts exercises Auth validation and Ledger authentication and the two remaining stubs using the real binaries.
+// TestApplicationContracts exercises Auth validation and Ledger authentication using the real binaries.
 func TestApplicationContracts(t *testing.T) {
 	connect := func(addr string) *grpc.ClientConn {
 		conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -50,7 +50,6 @@ func TestApplicationContracts(t *testing.T) {
 	check("Register", err, codes.InvalidArgument, "VALIDATION_ERROR")
 	_, err = auth.Login(ctx, &a.LoginRequest{})
 	check("Login", err, codes.InvalidArgument, "VALIDATION_ERROR")
-	stub := func(name string, err error) { check(name, err, codes.Unimplemented, "NOT_IMPLEMENTED") }
 	for _, ids := range [][]string{nil, {"invalid"}, {uuid.Nil.String()}, {uuid.NewString(), uuid.NewString()}} {
 		callCtx := metadata.NewOutgoingContext(ctx, metadata.MD{"x-user-id": ids})
 		_, err = ledger.CreateTransaction(callCtx, &l.CreateTransactionRequest{})
@@ -63,21 +62,19 @@ func TestApplicationContracts(t *testing.T) {
 		check("ListBudgets", err, codes.Unauthenticated, "UNAUTHENTICATED")
 		_, err = ledger.GetSummary(callCtx, &l.GetSummaryRequest{})
 		check("GetSummary", err, codes.Unauthenticated, "UNAUTHENTICATED")
+		upload, err := ledger.ImportTransactions(callCtx)
+		if err == nil {
+			_, err = upload.CloseAndRecv()
+		}
+		check("ImportTransactions", err, codes.Unauthenticated, "UNAUTHENTICATED")
+		download, err := ledger.ExportTransactions(callCtx, &l.ExportTransactionsRequest{})
+		if err == nil {
+			_, err = download.Recv()
+		}
+		check("ExportTransactions", err, codes.Unauthenticated, "UNAUTHENTICATED")
 	}
-	t.Log("5 Ledger RPCs reject missing, invalid, zero and duplicate identities with Unauthenticated")
-	upload, err := ledger.ImportTransactions(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = upload.CloseAndRecv()
-	stub("ImportTransactions", err)
-	download, err := ledger.ExportTransactions(ctx, &l.ExportTransactionsRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = download.Recv()
-	stub("ExportTransactions", err)
-	// A service registered in the wrong process would return the structured stub status.
+	t.Log("7 Ledger RPCs reject missing, invalid, zero and duplicate identities with Unauthenticated")
+	// Unknown services must not expose application error details.
 	_, err = a.NewAuthServiceClient(lc).Login(ctx, &a.LoginRequest{})
 	checkUnknown := func(err error) {
 		st := status.Convert(err)

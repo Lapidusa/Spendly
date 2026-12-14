@@ -102,6 +102,20 @@ func (c *Clients) CheckContracts(ctx context.Context) error {
 	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
 		return fmt.Errorf("unexpected GetSummary result: %s", status.Code(err))
 	}
+	upload, err := c.Ledger.ImportTransactions(ctx)
+	if err == nil {
+		_, err = upload.CloseAndRecv()
+	}
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected ImportTransactions result: %s", status.Code(err))
+	}
+	download, err := c.Ledger.ExportTransactions(ctx, &ledgerv1.ExportTransactionsRequest{})
+	if err == nil {
+		_, err = download.Recv()
+	}
+	if !matches(err, codes.Unauthenticated, "UNAUTHENTICATED") {
+		return fmt.Errorf("unexpected ExportTransactions result: %s", status.Code(err))
+	}
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Lapidusa/Spendly/internal/grpcapp"
 	"github.com/Lapidusa/Spendly/internal/process"
+	"github.com/Lapidusa/Spendly/internal/settings"
 	"github.com/Lapidusa/Spendly/services/ledger/internal/repository/postgres"
 	"github.com/Lapidusa/Spendly/services/ledger/internal/repository/rediscache"
 	transportgrpc "github.com/Lapidusa/Spendly/services/ledger/internal/transport/grpc"
@@ -19,8 +20,13 @@ import (
 func main() {
 	process.Main(func(ctx context.Context, args []string) error {
 		var cache usecase.SummaryCache
+		var limits settings.CSV
 		if len(args) == 0 {
 			cfg, err := rediscache.LoadConfig()
+			if err != nil {
+				return err
+			}
+			limits, err = settings.LoadCSV()
 			if err != nil {
 				return err
 			}
@@ -32,8 +38,9 @@ func main() {
 		}
 		return grpcapp.Run(ctx, "ledger", 50052, args, grpcapp.Schema{
 			Register: func(reg grpc.ServiceRegistrar, pool *pgxpool.Pool, ready func() bool, log *slog.Logger) {
-				transportgrpc.Register(reg, usecase.New(postgres.NewUnitOfWork(pool)),
-					usecase.NewReportService(postgres.NewReports(pool), postgres.NewVersions(pool), cache, log), ready)
+				ledger := usecase.New(postgres.NewUnitOfWork(pool))
+				transportgrpc.Register(reg, ledger,
+					usecase.NewReportService(postgres.NewReports(pool), postgres.NewVersions(pool), cache, log), usecase.NewCSV(ledger, postgres.NewTransactions(pool), limits), ready)
 			},
 			MapError: transportgrpc.MapError,
 			Files:    migrations.Files(),

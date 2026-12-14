@@ -47,7 +47,7 @@ func Run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: router.New(log, clients.Ready, clients.Auth, clients.Ledger, verifier), ReadTimeout: cfg.ReadTimeout,
+	server := &http.Server{Handler: router.NewWithCSV(log, clients.Ready, clients.Auth, clients.Ledger, verifier, cfg.CSVMaxBytes, cfg.StreamTimeout), ReadTimeout: cfg.ReadTimeout,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout, WriteTimeout: cfg.WriteTimeout, IdleTimeout: cfg.IdleTimeout}
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {

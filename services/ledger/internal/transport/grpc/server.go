@@ -17,15 +17,20 @@ type Server struct {
 	pb.UnimplementedLedgerServiceServer
 	ledger  *usecase.Ledger
 	reports *usecase.Reports
+	csv     *usecase.CSV
 	ready   func() bool
 }
 
-func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger, reports *usecase.Reports, ready func() bool) {
-	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger, reports: reports, ready: ready})
+func Register(reg grpc.ServiceRegistrar, ledger *usecase.Ledger, reports *usecase.Reports, csv *usecase.CSV, ready func() bool) {
+	pb.RegisterLedgerServiceServer(reg, &Server{ledger: ledger, reports: reports, csv: csv, ready: ready})
 }
 func MapError(err error) error {
 	var exceeded *domain.BudgetExceeded
 	switch {
+	case errors.Is(err, usecase.ErrCSVLimit):
+		return rpcfault.Named("FILE_TOO_LARGE").Err()
+	case errors.Is(err, usecase.ErrCSVFormat):
+		return rpcfault.Named("VALIDATION_ERROR").Err()
 	case errors.As(err, &exceeded):
 		f := rpcfault.Named("BUDGET_EXCEEDED")
 		f.Budget = &pb.BudgetExceededDetail{LimitMinor: exceeded.LimitMinor, SpentMinor: exceeded.SpentMinor, RemainingMinor: exceeded.RemainingMinor, RequestedMinor: exceeded.RequestedMinor}

@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	CSVMaxBytes int
 	settings.Runtime
 	AuthAddr, LedgerAddr                                      string
 	RequestTimeout, StreamTimeout                             time.Duration
@@ -29,8 +30,9 @@ func Load() (Config, error) {
 	ledger, e2 := address("LEDGER_GRPC_ADDR", "ledger:50052")
 	unary, e3 := settings.Duration("GRPC_REQUEST_TIMEOUT", 3*time.Second)
 	stream, e4 := settings.Duration("GRPC_STREAM_TIMEOUT", 2*time.Minute)
-	return Config{AuthAddr: auth, LedgerAddr: ledger, RequestTimeout: unary, StreamTimeout: stream, Runtime: runtime, Port: port, ReadTimeout: read, ReadHeaderTimeout: header, WriteTimeout: write, IdleTimeout: idle},
-		errors.Join(runtimeErr, portErr, readErr, headerErr, writeErr, idleErr, e1, e2, e3, e4)
+	size, e5 := settings.CSVBytes()
+	return Config{CSVMaxBytes: size, AuthAddr: auth, LedgerAddr: ledger, RequestTimeout: unary, StreamTimeout: stream, Runtime: runtime, Port: port, ReadTimeout: read, ReadHeaderTimeout: header, WriteTimeout: write, IdleTimeout: idle},
+		errors.Join(runtimeErr, portErr, readErr, headerErr, writeErr, idleErr, e1, e2, e3, e4, e5)
 }
 func address(key, fallback string) (string, error) {
 	value := settings.String(key, fallback)

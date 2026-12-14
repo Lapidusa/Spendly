@@ -116,17 +116,23 @@ func (l *Ledger) CreateTransaction(ctx context.Context, user uuid.UUID, in Creat
 	if err != nil {
 		return Transaction{}, false, err
 	}
+	return l.createPrepared(ctx, in.CategoryName, t)
+}
+
+// createPrepared is the only transaction writer for both POST and CSV.
+func (l *Ledger) createPrepared(ctx context.Context, name string, t domain.Transaction) (Transaction, bool, error) {
+	user := t.UserID
 	var result Transaction
 	var replayed bool
-	err = l.work.Within(ctx, func(tx Tx) error {
-		if in.Key != nil {
+	err := l.work.Within(ctx, func(tx Tx) error {
+		if t.IdempotencyKey != nil {
 			var err error
 			result, replayed, err = replay(ctx, tx, t)
 			if err != nil || replayed {
 				return err
 			}
 		}
-		category, err := tx.Categories.GetOrCreate(ctx, user, in.CategoryName)
+		category, err := tx.Categories.GetOrCreate(ctx, user, name)
 		if err != nil {
 			return err
 		}
