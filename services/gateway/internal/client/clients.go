@@ -61,26 +61,35 @@ func (c *Clients) Ready(ctx context.Context) error {
 	return group.Wait()
 }
 
-// CheckContracts distinguishes a registered stub from an unknown service or method.
+// CheckContracts uses invalid Auth inputs so a health probe never creates an account.
 func (c *Clients) CheckContracts(ctx context.Context) error {
 	if err := c.Ready(ctx); err != nil {
 		return err
 	}
-	_, authErr := c.Auth.Register(ctx, &authv1.RegisterRequest{})
-	_, ledgerErr := c.Ledger.ListTransactions(ctx, &ledgerv1.ListTransactionsRequest{})
-	for _, err := range []error{authErr, ledgerErr} {
-		st := status.Convert(err)
-		matched := false
-		if st.Code() == codes.Unimplemented {
-			for _, d := range st.Details() {
-				if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == rpcfault.Domain && info.Reason == "NOT_IMPLEMENTED" {
-					matched = true
-				}
-			}
-		}
-		if !matched {
-			return fmt.Errorf("unexpected application RPC result: %s", st.Code())
-		}
+	_, err := c.Auth.Register(ctx, &authv1.RegisterRequest{})
+	if !matches(err, codes.InvalidArgument, "VALIDATION_ERROR") {
+		return fmt.Errorf("unexpected Register result: %s", status.Code(err))
+	}
+	_, err = c.Auth.Login(ctx, &authv1.LoginRequest{})
+	if !matches(err, codes.InvalidArgument, "VALIDATION_ERROR") {
+		return fmt.Errorf("unexpected Login result: %s", status.Code(err))
+	}
+	_, err = c.Ledger.ListTransactions(ctx, &ledgerv1.ListTransactionsRequest{})
+	if !matches(err, codes.Unimplemented, "NOT_IMPLEMENTED") {
+		return fmt.Errorf("unexpected Ledger result: %s", status.Code(err))
 	}
 	return nil
+}
+
+func matches(err error, code codes.Code, reason string) bool {
+	st := status.Convert(err)
+	if st.Code() != code {
+		return false
+	}
+	for _, d := range st.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == rpcfault.Domain && info.Reason == reason {
+			return true
+		}
+	}
+	return false
 }

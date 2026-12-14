@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Lapidusa/Spendly/internal/accessjwt"
 	"github.com/Lapidusa/Spendly/pkg/logger"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/client"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/config"
@@ -42,7 +43,11 @@ func Run(ctx context.Context, args []string) error {
 	if diagnose {
 		return clients.CheckContracts(ctx)
 	}
-	server := &http.Server{Handler: router.New(log, clients.Ready), ReadTimeout: cfg.ReadTimeout,
+	verifier, err := accessjwt.LoadVerifier(time.Now)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: router.New(log, clients.Ready, clients.Auth, verifier), ReadTimeout: cfg.ReadTimeout,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout, WriteTimeout: cfg.WriteTimeout, IdleTimeout: cfg.IdleTimeout}
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {

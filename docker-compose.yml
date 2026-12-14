@@ -99,6 +99,11 @@ services:
       DB_NAME: ${AUTH_DB_NAME:-spendly_auth}
       DB_USER: ${AUTH_DB_USER:-spendly_auth_app}
       DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD}
+      JWT_PRIVATE_KEY_BASE64: ${JWT_PRIVATE_KEY_BASE64:?run scripts/init-env.ps1}
+      JWT_ISSUER: ${JWT_ISSUER-spendly-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE-spendly-gateway}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL-15m}
+      BCRYPT_COST: ${BCRYPT_COST-12}
       AUTH_GRPC_PORT: ${AUTH_GRPC_PORT:-50051}
     depends_on:
       auth-migrate: {condition: service_completed_successfully}
@@ -145,6 +150,9 @@ services:
       dockerfile: services/gateway/Dockerfile
     environment:
       <<: *runtime
+      JWT_PUBLIC_KEY_BASE64: ${JWT_PUBLIC_KEY_BASE64:?run scripts/init-env.ps1}
+      JWT_ISSUER: ${JWT_ISSUER-spendly-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE-spendly-gateway}
       AUTH_GRPC_ADDR: ${AUTH_GRPC_ADDR:-auth:50051}
       LEDGER_GRPC_ADDR: ${LEDGER_GRPC_ADDR:-ledger:50052}
       GATEWAY_HTTP_PORT: ${GATEWAY_HTTP_PORT:-8080}

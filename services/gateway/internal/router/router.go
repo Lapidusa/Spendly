@@ -2,19 +2,21 @@ package router
 
 import (
 	"context"
-	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	authv1 "github.com/Lapidusa/Spendly/gen/go/auth/v1"
+	"github.com/Lapidusa/Spendly/internal/accessjwt"
+	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/handler"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/middleware"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/response"
 )
 
-func New(log *slog.Logger, ready func(context.Context) error) *chi.Mux {
+func New(log *slog.Logger, ready func(context.Context) error, authClient authv1.AuthServiceClient, verifier *accessjwt.Verifier) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Access(log), middleware.Recover(log))
 	r.Get("/ping", handler.Ping(log))
@@ -24,6 +26,13 @@ func New(log *slog.Logger, ready func(context.Context) error) *chi.Mux {
 			return
 		}
 		response.JSON(log, w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	auth := handler.Auth{Log: log, Client: authClient}
+	r.Post("/api/auth/register", auth.Register)
+	r.Post("/api/auth/login", auth.Login)
+	r.Group(func(protected chi.Router) {
+		protected.Use(middleware.Bearer(log, verifier))
+		protected.Get("/api/auth/me", auth.Me)
 	})
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		response.Error(log, w, http.StatusNotFound, "NOT_FOUND", "Маршрут не найден")

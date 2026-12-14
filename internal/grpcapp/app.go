@@ -5,13 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"google.golang.org/grpc"
 	"io/fs"
 	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"google.golang.org/grpc"
 
 	"github.com/Lapidusa/Spendly/internal/database"
 	"github.com/Lapidusa/Spendly/internal/settings"
@@ -20,7 +21,7 @@ import (
 )
 
 type Schema struct {
-	Register     func(grpc.ServiceRegistrar)
+	Register     func(grpc.ServiceRegistrar, database.DBTX)
 	MapError     func(error) error
 	Files        fs.FS
 	ReadinessSQL string
@@ -82,5 +83,12 @@ func Run(ctx context.Context, service string, defaultPort int, args []string, sc
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	return grpcutil.Serve(ctx, listener, cfg.ShutdownTimeout, log, grpcutil.Options{Register: schema.Register, Policy: grpcutil.Policy{UnaryTimeout: unary, StreamTimeout: stream, MapError: schema.MapError}, Probe: pool.Ping, Interval: interval, ProbeTimeout: probeTimeout})
+	options := grpcutil.Options{
+		Policy: grpcutil.Policy{UnaryTimeout: unary, StreamTimeout: stream, MapError: schema.MapError},
+		Probe:  pool.Ping, Interval: interval, ProbeTimeout: probeTimeout,
+	}
+	if schema.Register != nil {
+		options.Register = func(reg grpc.ServiceRegistrar) { schema.Register(reg, pool) }
+	}
+	return grpcutil.Serve(ctx, listener, cfg.ShutdownTimeout, log, options)
 }

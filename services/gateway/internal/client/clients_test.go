@@ -17,10 +17,13 @@ import (
 
 	a "github.com/Lapidusa/Spendly/gen/go/auth/v1"
 	l "github.com/Lapidusa/Spendly/gen/go/ledger/v1"
+	"github.com/Lapidusa/Spendly/internal/accessjwt"
+	"github.com/Lapidusa/Spendly/internal/keypair"
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/internal/rpcmeta"
 	"github.com/Lapidusa/Spendly/pkg/grpcutil"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/config"
+	"github.com/Lapidusa/Spendly/services/gateway/internal/middleware"
 	"github.com/Lapidusa/Spendly/services/gateway/internal/router"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -58,10 +61,18 @@ type authFixture struct {
 	returned chan struct{}
 }
 
+func (f *authFixture) Register(context.Context, *a.RegisterRequest) (*a.RegisterResponse, error) {
+	return nil, rpcfault.Named("VALIDATION_ERROR").Err()
+}
+
 func (f *authFixture) Login(ctx context.Context, req *a.LoginRequest) (*a.LoginResponse, error) {
 	f.observed <- observe(ctx)
 	defer func() { f.returned <- struct{}{} }()
 	switch req.Email {
+	case "":
+		if req.Password == "" {
+			return nil, rpcfault.Named("VALIDATION_ERROR").Err()
+		}
 	case "panic":
 		panic("private-panic")
 	case "wait":
@@ -211,7 +222,7 @@ func TestGatewayUnaryTransport(t *testing.T) {
 		}
 	}
 	_, err = f.Auth.Register(ctx, &a.RegisterRequest{})
-	requireCode(t, err, codes.Unimplemented)
+	requireCode(t, err, codes.InvalidArgument)
 	_, err = f.Ledger.ListBudgets(ctx, &l.ListBudgetsRequest{})
 	requireCode(t, err, codes.Unimplemented)
 	_, err = f.Auth.Login(ctx, &a.LoginRequest{Email: "panic"})
@@ -223,14 +234,14 @@ func TestGatewayUnaryTransport(t *testing.T) {
 	}
 	_, err = f.Auth.Login(ctx, &a.LoginRequest{Password: strings.Repeat("x", grpcutil.MaxMessageBytes)})
 	requireCode(t, err, codes.ResourceExhausted)
-	if _, err = f.Auth.Login(ctx, &a.LoginRequest{}); err != nil {
+	if _, err = f.Auth.Login(ctx, &a.LoginRequest{Email: "healthy"}); err != nil {
 		t.Fatal("service after panic", err)
 	}
 }
 
 func TestHTTPToLedgerIdentity(t *testing.T) {
 	f := setup(t, time.Second)
-	r := router.New(f.log, f.Ready)
+	r := router.New(f.log, f.Ready, f.Auth, nil)
 	r.Get("/fixture", func(w http.ResponseWriter, r *http.Request) {
 		_, err := f.Ledger.ListTransactions(r.Context(), &l.ListTransactionsRequest{})
 		if err != nil {
@@ -271,7 +282,7 @@ func TestUnaryCancellationAndDeadline(t *testing.T) {
 }
 func TestReadinessOnServiceLoss(t *testing.T) {
 	f := setup(t, time.Second)
-	r := router.New(f.log, f.Ready)
+	r := router.New(f.log, f.Ready, f.Auth, nil)
 	f.stopAuth()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -393,5 +404,63 @@ func TestStreamLifetime(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+func TestVerifiedIdentityReachesLedger(t *testing.T) {
+	f := setup(t, time.Second)
+	private, public, err := keypair.Complete("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JWT_PRIVATE_KEY_BASE64", private)
+	t.Setenv("JWT_PUBLIC_KEY_BASE64", public)
+	signer, err := accessjwt.LoadSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := accessjwt.LoadVerifier(time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := uuid.New(), uuid.New()
+	raw, _, err := signer.Issue(a)
+	if err != nil {
+		t.Fatal("signing")
+	}
+	r := router.New(f.log, f.Ready, f.Auth, verifier)
+	r.With(middleware.Bearer(f.log, verifier)).Get("/verified-fixture", func(w http.ResponseWriter, r *http.Request) {
+		_, err := f.Ledger.ListTransactions(r.Context(), &l.ListTransactionsRequest{})
+		if err != nil {
+			t.Error("Ledger call failed")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	req := httptest.NewRequest("GET", "/verified-fixture", nil)
+	req.Header.Set("X-User-ID", b.String())
+	req.Header.Set("Authorization", "Bearer "+raw)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != 204 {
+		t.Fatal("middleware rejected valid JWT")
+	}
+	o := receive(t, f.ledger.observed)
+	if o.id == "" || o.id != w.Header().Get("X-Request-ID") || o.user != a || o.private {
+		t.Fatal("gRPC identity or header mismatch")
+	}
+	for _, secret := range []string{raw, private, public, "Bearer "} {
+		if strings.Contains(f.j.text(), secret) {
+			t.Fatal("private data in transport logs")
+		}
+	}
+}
+
+func TestDiagnosticRPCs(t *testing.T) {
+	f := setup(t, time.Second)
+	if err := f.CheckContracts(t.Context()); err == nil {
+		t.Fatal("diagnostic accepted successful Ledger response in place of a registered stub")
+	}
+	if matches(status.Error(codes.Unimplemented, "unknown"), codes.Unimplemented, "NOT_IMPLEMENTED") {
+		t.Fatal("unexpected success for unknown service")
 	}
 }

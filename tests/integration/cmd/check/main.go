@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/Lapidusa/Spendly/internal/keypair"
 )
 
 func main() {
@@ -28,7 +30,15 @@ func run(race bool) (err error) {
 	defer cancel()
 	project := "spendly-test-" + strings.ToLower(rand.Text())
 	base := []string{"compose", "--env-file", ".env.example", "-p", project, "-f", "tests/integration/compose.yml"}
-	env := append(os.Environ(), "SPENDLY_TEST_ADMIN="+rand.Text(), "SPENDLY_TEST_AUTH="+rand.Text(), "SPENDLY_TEST_LEDGER="+rand.Text())
+	private, public, err := keypair.Complete("", "")
+	if err != nil {
+		return err
+	}
+	cost := "12"
+	if race {
+		cost = "10"
+	}
+	env := append(os.Environ(), "SPENDLY_TEST_PRIVATE="+private, "SPENDLY_TEST_PUBLIC="+public, "SPENDLY_TEST_PASSWORD="+rand.Text(), "SPENDLY_TEST_COST="+cost, "SPENDLY_TEST_ADMIN="+rand.Text(), "SPENDLY_TEST_AUTH="+rand.Text(), "SPENDLY_TEST_LEDGER="+rand.Text())
 	command := func(ctx context.Context, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "docker", append(append([]string{}, base...), args...)...)
 		cmd.Env = env
@@ -87,11 +97,19 @@ func run(race bool) (err error) {
 		}
 		return out.String(), nil
 	}
-	before, err := snapshot()
-	if err != nil {
-		return err
+	var before string
+	scenario := func(name string) error {
+		if err := test("1", "^"+name+"$", "./tests/integration"); err != nil {
+			return err
+		}
+		if name == "TestAuthFlow" {
+			var snapshotErr error
+			before, snapshotErr = snapshot()
+			return snapshotErr
+		}
+		return nil
 	}
-	if err = checkOutages(ctx, command, race, func() error { return test("1", "^TestApplicationContracts$", "./tests/integration") }); err != nil {
+	if err = checkOutages(ctx, command, race, scenario); err != nil {
 		return err
 	}
 	if err = ready(); err != nil {
@@ -116,9 +134,14 @@ func run(race bool) (err error) {
 	if strings.Contains(serviceLogs.String(), "WARNING: DATA RACE") {
 		return errors.New("race detector reported a service data race")
 	}
+	for _, marker := range []string{"Bearer ", "eyJ", "$2a$", "$2b$", "-----BEGIN PRIVATE KEY-----"} {
+		if strings.Contains(serviceLogs.String(), marker) {
+			return errors.New("sensitive authentication data in service logs")
+		}
+	}
 	for _, setting := range env {
 		key, value, ok := strings.Cut(setting, "=")
-		if ok && (key == "SPENDLY_TEST_ADMIN" || key == "SPENDLY_TEST_AUTH" || key == "SPENDLY_TEST_LEDGER") && value != "" && strings.Contains(serviceLogs.String(), value) {
+		if ok && (key == "SPENDLY_TEST_ADMIN" || key == "SPENDLY_TEST_AUTH" || key == "SPENDLY_TEST_LEDGER" || key == "SPENDLY_TEST_PRIVATE" || key == "SPENDLY_TEST_PUBLIC" || key == "SPENDLY_TEST_PASSWORD") && value != "" && strings.Contains(serviceLogs.String(), value) {
 			return errors.New("integration credentials found in service logs")
 		}
 	}

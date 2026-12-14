@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// TestApplicationContracts exercises all nine Stage 3 stubs using the real binaries.
+// TestApplicationContracts exercises Auth validation and all seven Ledger stubs using the real binaries.
 func TestApplicationContracts(t *testing.T) {
 	connect := func(addr string) *grpc.ClientConn {
 		conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -32,22 +32,23 @@ func TestApplicationContracts(t *testing.T) {
 	ledger := l.NewLedgerServiceClient(lc)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	stub := func(name string, err error) {
+	check := func(name string, err error, code codes.Code, reason string) {
 		t.Helper()
 		st := status.Convert(err)
-		if st.Code() == codes.Unimplemented {
+		if st.Code() == code {
 			for _, d := range st.Details() {
-				if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == rpcfault.Domain && info.Reason == "NOT_IMPLEMENTED" {
+				if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == rpcfault.Domain && info.Reason == reason {
 					return
 				}
 			}
 		}
-		t.Fatalf("%s: expected registered stub, got %s", name, st.Code())
+		t.Fatalf("%s: unexpected RPC status, got %s", name, st.Code())
 	}
 	_, err := auth.Register(ctx, &a.RegisterRequest{})
-	stub("Register", err)
+	check("Register", err, codes.InvalidArgument, "VALIDATION_ERROR")
 	_, err = auth.Login(ctx, &a.LoginRequest{})
-	stub("Login", err)
+	check("Login", err, codes.InvalidArgument, "VALIDATION_ERROR")
+	stub := func(name string, err error) { check(name, err, codes.Unimplemented, "NOT_IMPLEMENTED") }
 	_, err = ledger.CreateTransaction(ctx, &l.CreateTransactionRequest{})
 	stub("CreateTransaction", err)
 	_, err = ledger.ListTransactions(ctx, &l.ListTransactionsRequest{})

@@ -3,22 +3,49 @@ package transportgrpc
 import (
 	"context"
 	"errors"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	pb "github.com/Lapidusa/Spendly/gen/go/auth/v1"
 	"github.com/Lapidusa/Spendly/internal/database"
 	"github.com/Lapidusa/Spendly/internal/rpcfault"
 	"github.com/Lapidusa/Spendly/services/auth/internal/domain"
-	"google.golang.org/grpc"
+	"github.com/Lapidusa/Spendly/services/auth/internal/usecase"
 )
 
 type Server struct {
 	pb.UnimplementedAuthServiceServer
+	auth *usecase.Auth
 }
 
-func Register(reg grpc.ServiceRegistrar) { pb.RegisterAuthServiceServer(reg, &Server{}) }
+func Bind(reg grpc.ServiceRegistrar, auth *usecase.Auth) {
+	pb.RegisterAuthServiceServer(reg, &Server{auth: auth})
+}
+
+func (s *Server) Register(ctx context.Context, in *pb.RegisterRequest) (*pb.RegisterResponse, error) {
+	user, err := s.auth.Register(ctx, in.GetEmail(), in.GetPassword())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.RegisterResponse{User: &pb.User{Id: user.ID.String(), Email: user.Email, CreatedAt: timestamppb.New(user.CreatedAt.UTC())}}, nil
+}
+
+func (s *Server) Login(ctx context.Context, in *pb.LoginRequest) (*pb.LoginResponse, error) {
+	value, ttl, err := s.auth.Login(ctx, in.GetEmail(), in.GetPassword())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.LoginResponse{Token: &pb.AccessToken{AccessToken: value, TokenType: "Bearer", ExpiresIn: int64(ttl / time.Second)}}, nil
+}
+
 func MapError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
+	case errors.Is(err, domain.ErrInvalidCredentials):
+		return rpcfault.Named("INVALID_CREDENTIALS").Err()
 	case errors.Is(err, domain.ErrUserNotFound):
 		return rpcfault.Named("USER_NOT_FOUND").Err()
 	case errors.Is(err, domain.ErrEmailAlreadyExists):

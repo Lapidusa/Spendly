@@ -34,7 +34,12 @@ try {
                 go test -race ./...
             } else {
                 $version = ((Select-String '^go (\S+)$' go.mod).Matches[0].Groups[1].Value)
-                docker run --rm --mount "type=bind,src=$($PWD.Path),dst=/src,readonly" -w /src -e CGO_ENABLED=1 "golang:$version" go test -mod=readonly -race ./...
+                # Bind only the Go sources and module files. Local .env stays on the host.
+                $mounts = foreach ($part in 'go.mod','go.sum','gen','internal','pkg','services','tests','tools') {
+                    '--mount'
+                    "type=bind,src=$(Join-Path $PWD.Path $part),dst=/src/$part,readonly"
+                }
+                docker run --rm @mounts -w /src -e CGO_ENABLED=1 "golang:$version" go test -mod=readonly -race ./...
             }
         }
         cover {

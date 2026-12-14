@@ -10,7 +10,7 @@ import (
 )
 
 // All commands inherit the random project name, isolated network and fresh volumes.
-func checkOutages(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, race bool, checkContracts func() error) error {
+func checkOutages(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, race bool, scenario func(string) error) error {
 	run := func(args ...string) error { return command(ctx, args...).Run() }
 	build := []string{"run", "--rm", "--no-deps", "runner", "go", "build", "-mod=readonly"}
 	if race {
@@ -62,7 +62,19 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 	if err := run("exec", "-T", "gateway", "/out/gateway", "check-rpc"); err != nil {
 		return err
 	}
-	if err := checkContracts(); err != nil {
+	if err := scenario("TestApplicationContracts"); err != nil {
+		return err
+	}
+	if err := scenario("TestAuthFlow"); err != nil {
+		return err
+	}
+	if err := run("restart", "auth", "gateway"); err != nil {
+		return err
+	}
+	if err := httpStatus("ready", "200"); err != nil {
+		return err
+	}
+	if err := scenario("TestAuthAfterRestart"); err != nil {
 		return err
 	}
 	for _, svc := range []string{"auth", "ledger"} {
@@ -75,11 +87,21 @@ func checkOutages(ctx context.Context, command func(context.Context, ...string) 
 		if err := httpStatus("ping", "200"); err != nil {
 			return err
 		}
+		if svc == "auth" {
+			if err := scenario("TestAuthUnavailable"); err != nil {
+				return err
+			}
+		}
 		if err := run("start", svc); err != nil {
 			return err
 		}
 		if err := httpStatus("ready", "200"); err != nil {
 			return err
+		}
+		if svc == "auth" {
+			if err := scenario("TestAuthRestored"); err != nil {
+				return err
+			}
 		}
 		fmt.Println(svc, "outage: /ping 200, /ready 503 -> 200")
 	}
