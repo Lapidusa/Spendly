@@ -28,7 +28,13 @@ func (r *Users) Create(ctx context.Context, email string, hash domain.PasswordHa
 	if email == "" || strings.TrimSpace(string(hash)) == "" {
 		return domain.User{}, domain.ErrInvalidUser
 	}
-	return scan(ctx, r.db.QueryRow(ctx, "INSERT INTO public.users(email,password_hash) VALUES ("+normalizedEmail+",$2) RETURNING "+fields, email, string(hash)))
+	// The normal duplicate-registration path must not emit the email in a
+	// PostgreSQL unique-violation DETAIL. The constraint still decides races.
+	user, err := scan(ctx, r.db.QueryRow(ctx, "INSERT INTO public.users(email,password_hash) VALUES ("+normalizedEmail+",$2) ON CONFLICT ON CONSTRAINT users_email_unique DO NOTHING RETURNING "+fields, email, string(hash)))
+	if errors.Is(err, domain.ErrUserNotFound) {
+		return domain.User{}, domain.ErrEmailAlreadyExists
+	}
+	return user, err
 }
 func (r *Users) GetByID(ctx context.Context, id uuid.UUID) (domain.User, error) {
 	return scan(ctx, r.db.QueryRow(ctx, "SELECT "+fields+" FROM public.users WHERE id=$1", id))
@@ -45,8 +51,6 @@ func scan(ctx context.Context, row pgx.Row) (domain.User, error) {
 		return u, nil
 	case errors.Is(err, pgx.ErrNoRows):
 		return domain.User{}, domain.ErrUserNotFound
-	case errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "users_email_unique":
-		return domain.User{}, domain.ErrEmailAlreadyExists
 	case errors.As(err, &pg) && (pg.Code == "23514" || pg.Code == "23502"):
 		return domain.User{}, domain.ErrInvalidUser
 	default:

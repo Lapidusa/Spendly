@@ -73,6 +73,7 @@ func TestRegistration(t *testing.T) {
 		name, email, password string
 		ok                    bool
 	}{
+		{"expands after lowercase", strings.Repeat("İ", 90) + "@example.test", "password", false},
 		{"ordinary", " User@EXAMPLE.test ", " pass word ", true}, {"unicode", valid, "пароль для теста", true}, {"72 bytes", valid, edge, true},
 		{"73 bytes", valid, edge + "a", false}, {"short", valid, "1234567", false}, {"empty", valid, "", false},
 		{"bad address", "missing", "12345678", false}, {"display name", "Name <user@example.test>", "12345678", false}, {"blank address", " ", "12345678", false},
@@ -143,5 +144,16 @@ func TestAuthCancellationAndFailure(t *testing.T) {
 	users.failure = domain.ErrEmailAlreadyExists
 	if _, err := a.Register(t.Context(), "user@example.test", "password"); !errors.Is(err, users.failure) {
 		t.Fatal("missing conflict")
+	}
+}
+func TestLoginLegacyNormalizedAddress(t *testing.T) {
+	email := strings.Repeat("i\u0307", 90) + "@example.test"
+	users := &repository{user: domain.User{ID: uuid.New(), Email: email, PasswordHash: "encoded"}}
+	a := New(users, &passwords{seen: "password"}, new(issuer))
+	if _, _, err := a.Login(t.Context(), email, "password"); err != nil {
+		t.Fatal("existing normalized address rejected")
+	}
+	if _, err := a.Register(t.Context(), email, "password"); !errors.Is(err, domain.ErrInvalidUser) {
+		t.Fatal("oversized registration accepted")
 	}
 }

@@ -120,6 +120,9 @@ func TestAuthFlow(t *testing.T) {
 	if password == "" {
 		t.Fatal("missing test password")
 	}
+	// The root ICU casing of U+0130 occupies three UTF-8 bytes instead of two.
+	expanded := "test@" + strings.Repeat(strings.Repeat("İ", 18)+".", 5) + "test"
+	expectHTTP(t, "register", 400, "VALIDATION_ERROR", expanded, password, "", "")
 	a := expectHTTP(t, "register", 201, "", "  "+strings.ToUpper(email)+"  ", password, "", "")
 	if _, ok := rpcmeta.ParseID(a.ID); !ok || a.Email != email {
 		t.Fatal("incorrect registration identity")

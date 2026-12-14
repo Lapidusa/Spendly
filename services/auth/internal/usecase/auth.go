@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 
 	"github.com/Lapidusa/Spendly/services/auth/internal/domain"
 )
@@ -39,8 +41,12 @@ func New(users UserRepository, passwords Passwords, issuer TokenIssuer) *Auth {
 	return &Auth{users: users, passwords: passwords, issuer: issuer}
 }
 
+const maxEmailBytes = 254
+
+// Older registrations could expand in bytes after ICU lowercasing. Permit
+// those stored spellings at login while still bounding the parsed input.
 func valid(email, password string) bool {
-	if len(email) > 254 || len(password) == 0 || len(password) > 72 || !utf8.ValidString(password) || !utf8.ValidString(email) {
+	if len(email) > utf8.UTFMax*maxEmailBytes || utf8.RuneCountInString(email) > maxEmailBytes || len(password) == 0 || len(password) > 72 || !utf8.ValidString(password) || !utf8.ValidString(email) {
 		return false
 	}
 	address, err := mail.ParseAddress(email)
@@ -49,9 +55,10 @@ func valid(email, password string) bool {
 
 func (a *Auth) Register(ctx context.Context, email, password string) (RegisteredUser, error) {
 	email = strings.TrimSpace(email)
-	// The HTTP contract counts UTF-8 bytes. PostgreSQL applies the same ICU
-	// lowercase expression on insert and lookup.
-	if !valid(email, password) || len(password) < 8 {
+	// Check both byte lengths before bcrypt. PostgreSQL remains the authority
+	// for the persisted spelling and the unique constraint.
+	if len(email) > maxEmailBytes || !valid(email, password) || len(password) < 8 ||
+		len(cases.Lower(language.Und).String(email)) > maxEmailBytes {
 		return RegisteredUser{}, domain.ErrInvalidUser
 	}
 	if err := ctx.Err(); err != nil {
