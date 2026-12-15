@@ -1,10 +1,12 @@
-// Package rediscache stores complete, versioned Ledger summaries.
+// Package rediscache stores versioned Ledger summaries and budget lists.
 package rediscache
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -13,10 +15,10 @@ import (
 )
 
 type Cache struct {
-	client    *redis.Client
-	namespace string
-	ttl       time.Duration
-	limit     int
+	client         *redis.Client
+	namespace      string
+	ttl, budgetTTL time.Duration
+	limit          int
 }
 
 // Infrastructure messages may include addresses or commands. The use case
@@ -25,15 +27,29 @@ type quietLogger struct{}
 
 func (quietLogger) Printf(context.Context, string, ...any) {}
 
+var silenceRedis = sync.OnceFunc(func() { redis.SetLogger(quietLogger{}) })
+
 func New(c Config) *Cache {
-	redis.SetLogger(quietLogger{})
+	silenceRedis()
 	client := redis.NewClient(&redis.Options{
 		Addr: c.Addr, Password: c.Password, DB: c.DB, Protocol: 2,
 		MaxRetries: -1, DialerRetries: 1, ContextTimeoutEnabled: true,
 		DialTimeout: 60 * time.Millisecond, ReadTimeout: 75 * time.Millisecond,
 		WriteTimeout: 75 * time.Millisecond, PoolTimeout: 30 * time.Millisecond,
 	})
-	return &Cache{client: client, namespace: c.Namespace, ttl: c.TTL, limit: c.MaxBytes}
+	return &Cache{client: client, namespace: c.Namespace, ttl: c.TTL, budgetTTL: c.BudgetTTL, limit: c.MaxBytes}
+}
+
+// Probe is for startup observability only. Redis does not gate readiness.
+func (c *Cache) Probe(ctx context.Context, log *slog.Logger) {
+	check, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	pong, err := c.client.Ping(check).Result()
+	if err != nil || pong != "PONG" {
+		log.WarnContext(ctx, "Redis unavailable", "event", "redis_connection", "status", "unavailable")
+		return
+	}
+	log.InfoContext(ctx, "Redis connected", "event", "redis_connection", "status", "connected")
 }
 
 func (c *Cache) Close() error { return c.client.Close() }

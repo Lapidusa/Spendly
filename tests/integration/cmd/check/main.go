@@ -29,7 +29,7 @@ func run(race bool) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	project := "spendly-test-" + strings.ToLower(rand.Text())
-	base := []string{"compose", "--env-file", ".env.example", "-p", project, "-f", "tests/integration/compose.yml"}
+	base := []string{"compose", "--profile", "passwordless", "--env-file", ".env.example", "-p", project, "-f", "tests/integration/compose.yml"}
 	private, public, err := keypair.Complete("", "")
 	if err != nil {
 		return err
@@ -68,11 +68,14 @@ func run(race bool) (err error) {
 	if err := test("1", "^TestMigrationCycle$", "./tests/integration"); err != nil {
 		return err
 	}
-	if err := command(ctx, "up", "-d", "--wait", "--wait-timeout", "40", "redis").Run(); err != nil {
+	if err := command(ctx, "up", "-d", "--wait", "--wait-timeout", "40", "redis", "redis-plain").Run(); err != nil {
 		return err
 	}
 	repos := []string{"./services/auth/internal/repository/postgres", "./services/ledger/internal/repository/postgres"}
 	if err := test("1", "Test", append(repos, "./services/ledger/internal/repository/rediscache", "./internal/grpcapp", "./services/gateway/internal/client", "./services/gateway/internal/response", "./services/ledger/internal/transport/grpc", "./services/auth/internal/transport/grpc", "./internal/rpcmeta", "./pkg/grpcutil")...); err != nil {
+		return err
+	}
+	if err := command(ctx, "stop", "redis-plain").Run(); err != nil {
 		return err
 	}
 	if err := test("3", "^TestConcurrent", repos[1]); err != nil {
@@ -199,6 +202,13 @@ func verifyDispatch(ctx context.Context, command func(context.Context, ...string
 		return err
 	}
 	if err = checkCache(cacheEvidence, a, b); err != nil {
+		return err
+	}
+	budgets, err := read("run", "--rm", "--no-deps", "runner", "cat", "/state/budgets")
+	if err != nil {
+		return err
+	}
+	if err = checkBudgetEvents(budgets, a, b); err != nil {
 		return err
 	}
 	csvIDs, err := read("run", "--rm", "--no-deps", "runner", "cat", "/state/csv")

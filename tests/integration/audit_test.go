@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -43,6 +44,12 @@ func TestLargeBudgetMonth(t *testing.T) {
 			t.Fatal("duplicate, misordered or incorrect budget")
 		}
 	}
+	budgetEvidence(t, "large", "gateway", got.RequestID)
+	warm := a.financeAt(t, "gateway2", get(december), 200)
+	budgetEvidence(t, "largeHit", "gateway2", warm.RequestID)
+	if !reflect.DeepEqual(warm.Items, got.Items) {
+		t.Fatal("warm month incomplete")
+	}
 	conn, err := grpc.NewClient("passthrough:///ledger:50052", grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal("direct client failed")
@@ -62,7 +69,11 @@ func TestLargeBudgetMonth(t *testing.T) {
 	if _, err = client.ListBudgets(rpc, &pb.ListBudgetsRequest{Month: "2027-01", PageToken: next.PageToken}); status.Code(err) != codes.InvalidArgument {
 		t.Fatal("different month continuation accepted")
 	}
-	a.expect(t, budget(page.Items[0].CategoryName, 10001), 200, "")
+	again, err := client.ListBudgets(rpc, next)
+	if err != nil || len(again.Items) != 1000 || again.Items[0].CategoryId != got.Items[1000].CategoryID {
+		t.Fatal("second page was not warm")
+	}
+	a.financeAt(t, "gateway2", budget(page.Items[0].CategoryName, 10001), 200)
 	if _, err = client.ListBudgets(rpc, next); status.Code(err) != codes.Aborted {
 		t.Fatal("mixed versions across pages")
 	}
@@ -70,7 +81,54 @@ func TestLargeBudgetMonth(t *testing.T) {
 	if err != nil || len(legacy.Items) != 0 || legacy.NextPageToken != nil {
 		t.Fatal("legacy request failed")
 	}
-	t.Log("4000 budgets, HTTP 200 without duplicates, stale continuation Aborted")
+	fresh := a.financeAt(t, "gateway", get(december), 200)
+	budgetEvidence(t, "largeNew", "gateway", fresh.RequestID)
+	if len(fresh.Items) != 4000 || fresh.Items[0].Limit != 10001 || fresh.Items[0].ID != got.Items[0].ID || !reflect.DeepEqual(fresh.Items[1:], got.Items[1:]) {
+		t.Fatal("mixed new month")
+	}
+	// The same long names fit in the unpaged RPC for both months. Only
+	// the larger encoded value exceeds the separate 512 KiB Redis cap.
+	_, err = p.Exec(ctx, `WITH cats AS (
+ SELECT user_id,id,row_number() OVER(ORDER BY id) AS n FROM categories WHERE user_id=$1)
+ INSERT INTO budgets(user_id,category_id,month,limit_minor)
+ SELECT user_id,id,d,5000 FROM cats CROSS JOIN (VALUES ('2027-02-01'::date,1001),('2027-03-01'::date,1100)) AS m(d,cap)
+ WHERE n<=cap`, a.ID)
+	if err != nil {
+		t.Fatal("direct RPC fixture")
+	}
+	for i := range 2 {
+		for _, mode := range []string{"all", "first", "oversize"} {
+			req := &pb.ListBudgetsRequest{Month: "2027-02"}
+			paged := mode == "first"
+			wantRows := 1001
+			if mode == "oversize" {
+				req.Month = "2027-03"
+				wantRows = 1100
+			}
+			if paged {
+				req.PageToken = new(string)
+			}
+			callCtx := rpcmeta.WithRequestID(rpcmeta.WithVerifiedUser(ctx, uuid.MustParse(a.ID)), uuid.NewString())
+			part, err := client.ListBudgets(rpcmeta.Outgoing(callCtx), req)
+			if err != nil || (!paged && (len(part.Items) != wantRows || part.NextPageToken != nil)) || (paged && (len(part.Items) != 1000 || part.NextPageToken == nil)) {
+				t.Fatal("direct RPC modes", mode)
+			}
+			for j, b := range part.Items {
+				if b.CategoryId != got.Items[j].CategoryID || b.LimitMinor != 5000 {
+					t.Fatal("direct RPC order")
+				}
+			}
+			if i != 0 {
+				if mode == "oversize" {
+					mode += "Again"
+				} else {
+					mode += "Hit"
+				}
+			}
+			budgetEvidence(t, mode, "gateway", rpcmeta.RequestID(callCtx))
+		}
+	}
+	t.Log("4000 budgets, HTTP 200 without duplicates, stale continuation Aborted, updated full month, direct 1001 vs 1000 and oversized 1100 intact")
 }
 
 // Hold a real relation lock in a rollback-only transaction. SELECT 1 and

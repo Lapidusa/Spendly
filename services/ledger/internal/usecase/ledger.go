@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,7 +16,13 @@ import (
 	"github.com/Lapidusa/Spendly/services/ledger/internal/domain"
 )
 
-type Ledger struct{ work UnitOfWork }
+type Ledger struct {
+	work           UnitOfWork
+	budgetSnapshot UnitOfWork
+	versions       VersionReader
+	budgetCache    BudgetCache
+	log            *slog.Logger
+}
 
 func New(work UnitOfWork) *Ledger { return &Ledger{work: work} }
 

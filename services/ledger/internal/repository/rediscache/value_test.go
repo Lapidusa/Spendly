@@ -23,7 +23,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil || cfg.TTL != 5*time.Minute || cfg.MaxBytes != maxBytes || !cfg.Enabled {
 		t.Fatal("defaults")
 	}
-	for key, v := range map[string]string{"REDIS_PASSWORD": "", "REDIS_DB": "-1", "REDIS_ADDR": "missing-port", "REPORT_CACHE_ENABLED": "maybe", "REPORT_CACHE_TTL": "0s", "REPORT_CACHE_MAX_BYTES": "524289", "REPORT_CACHE_NAMESPACE": "a:b"} {
+	for key, v := range map[string]string{"REDIS_DB": "-1", "REDIS_ADDR": "missing-port", "REPORT_CACHE_ENABLED": "maybe", "REPORT_CACHE_TTL": "0s", "REPORT_CACHE_MAX_BYTES": "524289", "REPORT_CACHE_NAMESPACE": "a:b"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, v)
 			if _, err := LoadConfig(); err == nil {

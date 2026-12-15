@@ -74,18 +74,9 @@ func (r *Reports) GetSummary(ctx context.Context, user uuid.UUID, from, to time.
 			reason = "canceled"
 			return Summary{}, ctx.Err()
 		}
-		switch {
-		case err == nil:
-			status, reason = "HIT", "found"
+		status, reason = lookupStatus(err)
+		if err == nil {
 			return cached, nil
-		case errors.Is(err, ErrCacheMiss):
-			status, reason = "MISS", "absent"
-		case errors.Is(err, ErrCacheInvalid):
-			status, reason = "MISS", "invalid"
-		case errors.Is(err, ErrCacheSize):
-			status, reason = "MISS", "oversized_value"
-		default:
-			reason = "unavailable"
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -106,17 +97,35 @@ func (r *Reports) GetSummary(ctx context.Context, user uuid.UUID, from, to time.
 		save, cancel := context.WithTimeout(ctx, cacheTimeout)
 		err = r.cache.Store(save, key, summary)
 		cancel()
-		switch {
-		case err == nil:
-			store = "ok"
-		case errors.Is(err, ErrCacheSize):
-			store = "too_large"
-		default:
-			store = "error"
-		}
+		store = storeStatus(err)
 		if ctx.Err() != nil {
 			return Summary{}, ctx.Err()
 		}
 	}
 	return summary, nil
+}
+
+func lookupStatus(err error) (string, string) {
+	switch {
+	case err == nil:
+		return "HIT", "found"
+	case errors.Is(err, ErrCacheMiss):
+		return "MISS", "absent"
+	case errors.Is(err, ErrCacheInvalid):
+		return "MISS", "invalid"
+	case errors.Is(err, ErrCacheSize):
+		return "MISS", "oversized_value"
+	default:
+		return "BYPASS", "unavailable"
+	}
+}
+func storeStatus(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, ErrCacheSize):
+		return "too_large"
+	default:
+		return "error"
+	}
 }

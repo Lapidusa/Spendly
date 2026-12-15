@@ -149,15 +149,22 @@ func TestCacheColdStart(t *testing.T) {
 	}
 	a.expect(t, expense(food, 100, ""), 201, "")
 	verifyCacheExpense(t, a, "cold", 100)
+	a.expect(t, budget(food, 100000), 201, "")
+	a.checkBudget(t, "cold", "gateway", december, 100000)
 }
 func TestCacheWarm(t *testing.T) {
 	a := cacheOwner(t)
 	verifyCacheExpense(t, a, "warm", 100)
 	verifyCacheExpense(t, a, "hot", 100)
+	a.checkBudget(t, "warm", "gateway", december, 100000)
+	a.checkBudget(t, "hot", "gateway2", december, 100000)
 }
 func TestCacheOffline(t *testing.T) {
 	a := cacheOwner(t)
 	verifyCacheExpense(t, a, "offline", 100)
+	a.checkBudget(t, "offline", "gateway", december, 100000)
+	a.expect(t, budget(food, 120000), 200, "")
+	a.checkBudget(t, "updated", "gateway2", december, 120000)
 	a.expect(t, expense(food, 100, ""), 201, "")
 	other := newAccount(t)
 	data, err := json.Marshal(other.identity)
@@ -176,6 +183,8 @@ func TestCacheRestored(t *testing.T) {
 	a := cacheOwner(t)
 	verifyCacheExpense(t, a, "restored", 200)
 	verifyCacheExpense(t, a, "restored2", 200)
+	a.checkBudget(t, "restored", "gateway", december, 120000)
+	a.checkBudget(t, "restoredHit", "gateway2", december, 120000)
 	var other account
 	data, err := os.ReadFile("/state/offline-csv")
 	if err != nil || json.Unmarshal(data, &other.identity) != nil || other.summary(t, cacheFrom, cacheTo).Expense != 123 {
@@ -185,14 +194,19 @@ func TestCacheRestored(t *testing.T) {
 }
 func TestCacheBeforeDBStop(t *testing.T) {
 	verifyCacheExpense(t, cacheOwner(t), "beforedb", 200)
+	a := cacheOwner(t)
+	a.expect(t, get(december), 200, "")
+	a.checkBudget(t, "beforedb", "gateway2", december, 120000)
 }
 func TestCacheDBOffline(t *testing.T) {
 	cacheOwner(t).expect(t, get(reportPath+cacheFrom+"&to="+cacheTo), 503, "SERVICE_UNAVAILABLE")
 	a := cacheOwner(t)
+	a.expect(t, get(december), 503, "SERVICE_UNAVAILABLE")
 	a.importCSV(t, "gateway", csvHeader+"expense,123,2026-12-21,Food\n", 503)
 	a.expect(t, get("transactions/export.csv"), 503, "SERVICE_UNAVAILABLE")
 	t.Log("cache PostgreSQL offline: HTTP 503 with warm Redis")
 }
 func TestCacheDBRestored(t *testing.T) {
 	verifyCacheExpense(t, cacheOwner(t), "afterdb", 200)
+	cacheOwner(t).expect(t, get(december), 200, "")
 }

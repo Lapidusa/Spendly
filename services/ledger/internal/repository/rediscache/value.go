@@ -34,7 +34,11 @@ func encode(k usecase.ReportKey, s usecase.Summary, limit int) ([]byte, error) {
 	if !valid(k, s) {
 		return nil, usecase.ErrCacheInvalid
 	}
-	b, err := json.Marshal(value{schema, k.Owner, s})
+	return marshalChecked(value{schema, k.Owner, s}, limit)
+}
+
+func marshalChecked(v any, limit int) ([]byte, error) {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
@@ -46,29 +50,39 @@ func encode(k usecase.ReportKey, s usecase.Summary, limit int) ([]byte, error) {
 }
 
 func decode(k usecase.ReportKey, raw []byte, limit int) (usecase.Summary, error) {
+	var v value
+	if err := unmarshalChecked(raw, limit, &v); err != nil {
+		return usecase.Summary{}, err
+	}
+	if v.Schema != schema || v.Owner != k.Owner || !valid(k, v.Summary) {
+		return usecase.Summary{}, usecase.ErrCacheInvalid
+	}
+	return v.Summary, nil
+}
+
+func unmarshalChecked(raw []byte, limit int, v any) error {
 	invalid := usecase.ErrCacheInvalid
 	if len(raw) > limit {
-		return usecase.Summary{}, usecase.ErrCacheSize
+		return usecase.ErrCacheSize
 	}
 	if len(raw) <= sha256.Size {
-		return usecase.Summary{}, invalid
+		return invalid
 	}
 	b := raw[sha256.Size:]
 	sum := sha256.Sum256(b)
 	if !bytes.Equal(raw[:sha256.Size], sum[:]) {
-		return usecase.Summary{}, invalid
+		return invalid
 	}
-	var v value
-	if json.Unmarshal(b, &v) != nil || v.Schema != schema || v.Owner != k.Owner || !valid(k, v.Summary) {
-		return usecase.Summary{}, invalid
+	if json.Unmarshal(b, v) != nil {
+		return invalid
 	}
 	// The writer uses a single canonical shape. Reject omitted zero fields,
 	// duplicate or unknown keys and null scalars without decoding via float64.
 	canonical, err := json.Marshal(v)
 	if err != nil || !bytes.Equal(canonical, b) {
-		return usecase.Summary{}, invalid
+		return invalid
 	}
-	return v.Summary, nil
+	return nil
 }
 
 func validBudget(b *domain.BudgetUsage, spent int64) bool {

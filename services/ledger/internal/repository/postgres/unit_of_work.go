@@ -27,6 +27,19 @@ func (u *UnitOfWork) Within(ctx context.Context, fn func(usecase.Tx) error) erro
 	})
 }
 
+// BudgetSnapshot keeps the version, page and category names on one snapshot.
+// The isolation override is local to this read-only transaction.
+type BudgetSnapshot struct{ Pool *pgxpool.Pool }
+
+func (s BudgetSnapshot) Within(ctx context.Context, fn func(usecase.Tx) error) error {
+	return database.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
+			return classify(ctx, err)
+		}
+		return fn(usecase.Tx{Categories: NewCategories(tx), Budgets: NewBudgets(tx), Versions: NewVersions(tx)})
+	})
+}
+
 type txLocks struct{ tx pgx.Tx }
 
 func budgetKey(s domain.BudgetScope) (int64, error) {

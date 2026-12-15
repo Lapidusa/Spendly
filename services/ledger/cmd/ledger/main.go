@@ -17,30 +17,55 @@ import (
 	"github.com/Lapidusa/Spendly/services/ledger/migrations"
 )
 
+type caches struct {
+	client    *rediscache.Cache
+	summaries usecase.SummaryCache
+	budgets   usecase.BudgetCache
+}
+
+func openCaches(args []string) (caches, error) {
+	if len(args) != 0 {
+		return caches{}, nil
+	}
+	cfg, err := rediscache.LoadConfig()
+	if err != nil || !cfg.Enabled && !cfg.BudgetEnabled {
+		return caches{}, err
+	}
+	c := caches{client: rediscache.New(cfg)}
+	if cfg.Enabled {
+		c.summaries = c.client
+	}
+	if cfg.BudgetEnabled {
+		c.budgets = c.client
+	}
+	return c, nil
+}
+
 func main() {
 	process.Main(func(ctx context.Context, args []string) error {
-		var cache usecase.SummaryCache
+		c, err := openCaches(args)
+		if err != nil {
+			return err
+		}
+		if c.client != nil {
+			defer c.client.Close()
+		}
 		var limits settings.CSV
 		if len(args) == 0 {
-			cfg, err := rediscache.LoadConfig()
-			if err != nil {
-				return err
-			}
 			limits, err = settings.LoadCSV()
 			if err != nil {
 				return err
 			}
-			if cfg.Enabled {
-				client := rediscache.New(cfg)
-				defer client.Close()
-				cache = client
-			}
 		}
 		return grpcapp.Run(ctx, "ledger", 50052, args, grpcapp.Schema{
 			Register: func(reg grpc.ServiceRegistrar, pool *pgxpool.Pool, ready func() bool, log *slog.Logger) {
-				ledger := usecase.New(postgres.NewUnitOfWork(pool))
+				if c.client != nil {
+					c.client.Probe(ctx, log)
+				}
+				versions := postgres.NewVersions(pool)
+				ledger := usecase.NewWithBudgetCache(postgres.NewUnitOfWork(pool), postgres.BudgetSnapshot{Pool: pool}, versions, c.budgets, log)
 				transportgrpc.Register(reg, ledger,
-					usecase.NewReportService(postgres.NewReports(pool), postgres.NewVersions(pool), cache, log), usecase.NewCSV(ledger, postgres.NewTransactions(pool), limits), ready)
+					usecase.NewReportService(postgres.NewReports(pool), versions, c.summaries, log), usecase.NewCSV(ledger, postgres.NewTransactions(pool), limits), ready)
 			},
 			MapError: transportgrpc.MapError,
 			Files:    migrations.Files(),

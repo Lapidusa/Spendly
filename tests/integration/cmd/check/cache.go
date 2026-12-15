@@ -17,6 +17,7 @@ type cacheLine struct {
 	Status  string `json:"cache_status"`
 	Reason  string `json:"cache_reason"`
 	Store   string `json:"cache_store"`
+	Budgets *bool  `json:"budget_sql"`
 	SQL     *bool  `json:"aggregate_sql"`
 	Millis  *int64 `json:"duration_ms"`
 }
@@ -41,8 +42,8 @@ func checkCache(evidence, a, b string) error {
 	pending := make(map[string]string)
 	for status, steps := range map[string]string{
 		"BYPASS": "cold offline updated",
-		"MISS":   "warm restored first raise expense january other other2 income outside large csvBefore csvAfter",
-		"HIT":    "hot restored2 beforedb afterdb repeat same raised replay conflict reject january2 return isolated income2 outside2 csvBeforeHit csvAfterHit csvReplay",
+		"MISS":   "warm restored first raise expense january other other2 income outside large budgetSummary csvBefore csvAfter",
+		"HIT":    "hot restored2 beforedb afterdb repeat same raised replay conflict reject january2 return isolated income2 outside2 budgetSummaryHit csvBeforeHit csvAfterHit csvReplay",
 	} {
 		for _, step := range strings.Fields(steps) {
 			pending[step] = status
